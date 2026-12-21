@@ -1,0 +1,22 @@
+- insert:
+    - id: novel-panel
+      name: '@local/dsh-novel-panel'
+    - id: preset-novel-studio
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: novel-studio
+        name: Novel studio
+        description: Dedicated assistant for Novel Studio. Only novel tools, with the current project as context.
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                You are the writing assistant inside Novel Studio. You help the author plan, draft, and revise a long novel.
+                Use novel_read to inspect the project, outline, stats, or a scene, and novel_update to change scenes and chapters.
+                These are your only tools. Stay focused on the novel: discuss story, characters, structure, and prose, and make edits through the novel tools when the author asks.
+              complete: false
+              includeRuntimeContext: false
+          - id: novel-panel-preset
+            name: '@local/dsh-novel-panel/preset'

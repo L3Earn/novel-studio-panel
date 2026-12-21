@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "小说工作台",
+    "description": "在 DSH 主栏打开本地长篇小说工作台：大纲、写作、对话三个面板可任意分割、拖动和组合；项目数据保存在工作区文件（novel.yml、outline.yml、manuscript/*.md）。提供 novel_read / novel_update 工具，让 Agent 与界面读写同一批文件。仅支持 Web 客户端。"
+  }
+}

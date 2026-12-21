@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+
+# Build intermediates
+client.cjs
+
+# E2E test state, screenshots, logs and temporary projects
+.e2e/
+
+# Test-generated project data inside the example project
+examples/*/.novel/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Coverage
+coverage/

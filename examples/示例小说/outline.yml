@@ -1,0 +1,25 @@
+schema: 1
+volumes:
+  - id: v-001
+    title: 第一卷
+    chapters:
+      - id: c-001
+        title: 第一章
+        scenes:
+          - id: s-001
+            title: 初遇
+            file: manuscript/s-001.md
+            summary: 林深在雾港码头收到一封没有署名的信。
+            status: draft
+            pov: 林深
+            characters:
+              - 林深
+          - id: s-002
+            title: 夜谈
+            file: manuscript/s-002.md
+            summary: 夜里，旧友带来一个关于信件的消息。
+            status: draft
+            pov: 林深
+            characters:
+              - 林深
+              - 周岚

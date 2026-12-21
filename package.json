@@ -1,0 +1,45 @@
+{
+  "name": "@local/dsh-novel-panel",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Novel panel: a local-first, AI-assisted long-form writing workbench for DeepSeek Harness.",
+  "license": "UNLICENSED",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./preset": "./preset.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "preset.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/*.test.ts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12",
+    "js-yaml": "^4.3.3",
+    "playwright": "^1.66.1"
+  }
+}
