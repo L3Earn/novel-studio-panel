@@ -1,5 +1,7 @@
 # Outline refinement — shared API contract (v1)
 
+> 状态：历史记录（功能已实现）。当前契约、扩展点与测试说明以 [DEVELOPMENT.md](DEVELOPMENT.md)、[DECISIONS.md](DECISIONS.md) 和 [PROGRESS.md](PROGRESS.md) 为准。
+
 All three agents work from this exact contract. Files are split by layer; do not edit files outside your scope.
 
 ## Data model (`src/core.ts`)

@@ -1,5 +1,7 @@
 # Selection menu + AI story anchors — shared contract (v1)
 
+> 状态：历史记录（功能已实现）。当前契约、扩展点与测试说明以 [DEVELOPMENT.md](DEVELOPMENT.md)、[DECISIONS.md](DECISIONS.md) 和 [PROGRESS.md](PROGRESS.md) 为准。
+
 Three agents work in parallel; edit only your scope.
 
 ## Feature

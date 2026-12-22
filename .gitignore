@@ -4,6 +4,10 @@ node_modules/
 # Build intermediates
 client.cjs
 
+# Packed tarballs and temporary files
+*.tgz
+*.tmp
+
 # E2E test state, screenshots, logs and temporary projects
 .e2e/
 
