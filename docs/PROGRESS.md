@@ -220,6 +220,7 @@ novel_writing_panel/
     DECISIONS.md          骨架/契约变更记录（L3 决策）
     OUTLINE-REFINE-CONTRACT.md   大纲细化阶段的 subagent 契约（历史记录）
     ANCHORS-CONTRACT.md          锚点阶段的 subagent 契约（历史记录）
+    screenshots/          README 使用的主要功能截图（工作台、实时伴写、AI 配置中心、选区菜单、锚点）
   examples/示例小说/       示例项目（雾港来信，2 个场景）
   tests/
     core.test.ts          核心逻辑单测
@@ -425,3 +426,4 @@ node --test tests/*.test.ts → 47 pass, 0 fail
 | 2026-12-21 | AI 配置兼容修复 | 修复客户端在宿主返回旧结构配置（缺少 `selection`）时编辑器与配置对话框崩溃的问题：store 统一用 `normalizeAiConfig` 归一化 `aiConfig/read`、`aiConfig/update` 返回值，缺失字段回退默认值 |
 | 2026-12-22 | 实时伴写角色与模式 | 新增「吐槽」「捧哏」「古灵精怪的逗哏」三个角色动作（默认共 5 个，上限 10）；新增分析模式 `companion.mode`（默认精简模式：只针对当前段落简短互动；深度模式：结合大纲/摘要/锚点等整部作品上下文深入思考与复盘），面板显示模式徽标；配置升级为 `version: 2`，旧配置一次性补入角色动作，v2 自定义/空动作列表保持不变；Host 精简 600 tokens / 深度 1600 tokens 并注入作品上下文；43 项单测通过，隔离 profile 真实模型浏览器验证通过 |
 | 2026-12-22 | 写作面板 Token 用量统计 | 写作面板顶部左侧显示本项目累计 Token 用量与缓存率（对话助手会话 DSH tokenUsage 投影 + 写作助手直连调用）；新增 `src/usage.ts` 纯逻辑、`.novel/ai-usage.json` 持久化（按伴写/选中动作/补全/锚点分项）、Host 记录每次模型调用 usage（含失败调用）与 `usage/read` RPC；store 增加 `usage` 状态与 AI 调用后刷新；47 项单测通过，隔离 profile 真实模型浏览器验证通过 |
+| 2026-12-22 | 截图与文档 | README 增加主要功能截图（主工作台、实时伴写、AI 配置中心、选区浮动菜单、AI 故事锚点），截图存于 `docs/screenshots/`；GitHub 仓库增加 `dsh-plugin` topic |

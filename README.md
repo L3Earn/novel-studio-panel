@@ -14,6 +14,32 @@
 - 市场/发布说明：[market/README.md](market/README.md)
 - 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
+## 界面截图
+
+> 截图来自真实运行的 Novel Studio（示例项目《雾港来信》）。
+
+**主工作台**：大纲 Binder、写作面板与专属对话；写作面板左上角显示 Token 用量与缓存率。
+
+![主工作台：大纲 Binder、写作面板与专属对话](docs/screenshots/workbench.png)
+
+**实时伴写**：五种角色评论卡片与精简/深度模式徽标。
+
+![实时伴写：角色评论卡片与精简/深度模式](docs/screenshots/companion.png)
+
+**AI 配置中心**：实时伴写配置（分析模式、触发阈值与评论动作）与对话助手提示词（支持 AI 补全）。
+
+![AI 配置中心：实时伴写配置](docs/screenshots/ai-config.png)
+
+![AI 配置中心：对话助手提示词与 AI 补全](docs/screenshots/ai-config-assistant.png)
+
+**选区浮动菜单**：引用到对话、添加锚点与可配置 AI 动作（补全 / 润色 / 文风修改）。
+
+![选区浮动菜单：引用到对话、添加锚点与 AI 动作](docs/screenshots/selection-menu.png)
+
+**AI 故事锚点**：从段落解析出的故事坐标、来源段落与场景跳转。
+
+![AI 故事锚点：故事坐标与来源段落](docs/screenshots/anchors.png)
+
 ## 功能
 
 - **左侧栏入口「小说工作台」**：打开后占用主栏；DSH 左侧栏、右侧栏保持原样。

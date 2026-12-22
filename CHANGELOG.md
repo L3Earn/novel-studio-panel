@@ -31,6 +31,7 @@
 - Live companion mode adds an analysis mode setting: **Brief mode** (default) gives a short, light reaction to the current paragraph only; **Deep mode** also sends whole-work context (work description, outline, volume/chapter/scene summaries, story anchors) for deeper reflection, connections and review. The companion panel header shows the current mode. Existing project configs are migrated once to config version 2, appending the new role actions; custom action lists saved with version 2 are left untouched.
 - The writing panel now shows the project's cumulative token usage and cache hit rate at its top-left ("Total N tokens · Cache P%"), with a tooltip breaking down uncached input, cache read/write, output, chat assistant and writing assistant. The total combines the project's registered chat sessions (DSH `tokenUsage` projections) with the workbench's own model calls (live notes, AI prompt completion, selection actions, anchor parsing).
 - Workbench model call usage is recorded by the Host from each provider `usage` chunk and persisted per feature in `.novel/ai-usage.json` (`companion` / `selection` / `completion` / `anchor`); new `usage/read` RPC; missing or corrupt usage files read as zeros. New `src/usage.ts` pure helpers with unit tests (`tests/usage.test.ts`).
+- README now includes screenshots of the main features (workbench, live companion, AI config center, selection menu and anchors) under `docs/screenshots/`.
 
 ### Unchanged
 
