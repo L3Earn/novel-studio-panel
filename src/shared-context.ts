@@ -8,6 +8,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import yaml from 'js-yaml'
+import { AI_CONFIG_FILE, normalizeAiConfig } from './ai-config.ts'
+import type { AiConfig } from './ai-config.ts'
 
 const NOVEL_FILE = 'novel.yml'
 const OUTLINE_FILE = 'outline.yml'
@@ -24,7 +26,7 @@ function text(value: unknown): string {
  * Build a compact, bounded description of the novel project for the agent's
  * system prompt. Returns '' when the directory is not a novel project.
  */
-export function projectContextSync(cwd: string | undefined): string {
+export function projectContextSync(cwd: string | undefined, maxLines = 120): string {
   if (cwd === undefined || cwd === '') return ''
   try {
     const meta = asRecord(yaml.load(readFileSync(path.join(cwd, NOVEL_FILE), 'utf8')))
@@ -58,8 +60,22 @@ export function projectContextSync(cwd: string | undefined): string {
     lines.push(`Total scenes: ${sceneCount}`)
     lines.push('Use novel_read to inspect a scene or the full outline, and novel_update to change the manuscript.')
     // Keep the context bounded for long novels.
-    return lines.slice(0, 120).join('\n')
+    return lines.slice(0, Math.max(1, maxLines)).join('\n')
   } catch {
     return ''
+  }
+}
+
+/**
+ * Read the project's AI configuration synchronously for the preset's system
+ * prompt. Missing or invalid files fall back to the built-in defaults.
+ */
+export function aiConfigSync(cwd: string | undefined): AiConfig {
+  if (cwd === undefined || cwd === '') return normalizeAiConfig(undefined)
+  try {
+    const raw = JSON.parse(readFileSync(path.join(cwd, AI_CONFIG_FILE), 'utf8'))
+    return normalizeAiConfig(raw)
+  } catch {
+    return normalizeAiConfig(undefined)
   }
 }

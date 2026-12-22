@@ -21,6 +21,14 @@ import {
   type LayoutState,
   type PanelInstance,
 } from './layout.ts'
+import { BINDER_ROOT_ID } from './binder.ts'
+import { DEFAULT_AI_CONFIG, normalizeAiConfig, type AiConfig } from './ai-config.ts'
+import { findCompanionParagraphs, type CompanionComment } from './companion.ts'
+import {
+  emptyProjectUsage,
+  normalizeProjectUsage,
+  type ProjectUsage,
+} from './usage.ts'
 
 export type RpcCall = (endpoint: string, payload: unknown) => Promise<any>
 export type Translate = (key: string, vars?: Record<string, string>) => string
@@ -107,7 +115,12 @@ export interface StudioState {
   selection: { sceneId: string; text: string } | null
   anchors: Anchor[]
   anchorBusy: boolean
+  companionComments: CompanionComment[]
+  companionBusy: boolean
+  /** Workbench AI token usage persisted by the Host for this project. */
+  usage: ProjectUsage
   layout: LayoutState
+  aiConfig: AiConfig
   drafts: Record<string, DraftState>
   knownProjects: Array<{ path: string; title: string }>
   chatSessionIds: string[]
@@ -116,7 +129,7 @@ export interface StudioState {
   pollError: string | null
   outlineSearch: string
   outlineFilter: OutlineFilter
-  collapsed: { volumes: string[]; chapters: string[] }
+  collapsed: string[]
 }
 
 export interface StudioActions {
@@ -161,18 +174,30 @@ export interface StudioActions {
     setRatio: (splitId: string, ratio: number) => void
     setPanelParams: (panelId: string, params: Record<string, unknown>) => void
     applyPreset: (kind: LayoutPreset) => void
+    setCompanionMode: (enabled: boolean) => Promise<void>
     setNotice: (notice: string | null) => void
     setOutlineSearch: (value: string) => void
     setOutlineFilter: (value: OutlineFilter) => void
-    toggleVolumeCollapsed: (id: string) => void
-    toggleChapterCollapsed: (id: string) => void
+    toggleBinderCollapsed: (id: string) => void
+    setBinderCollapsed: (ids: string[]) => void
+    loadAiConfig: () => Promise<{ config: AiConfig; defaults: AiConfig } | null>
+    saveAiConfig: (config: AiConfig) => Promise<boolean>
+    completeAiPrompt: (field: string, instruction: string) => Promise<string | null>
+    runSelectionAction: (actionId: string, text: string, before: string, after: string) => Promise<string | null>
+    armCompanion: (sceneId: string, text: string) => void
+    checkCompanion: (sceneId: string, text: string) => void
+    loadCompanionComments: () => Promise<void>
+    deleteCompanionComment: (id: string) => Promise<void>
+    loadUsage: () => Promise<void>
     dismissError: () => void
   }
 }
 
 const LAST_PROJECT_KEY = 'dsh.novel-panel.lastProject.v1'
 const LAYOUT_PREFIX = 'dsh.novel-panel.layout.v1.'
+const COMPANION_PREV_PREFIX = 'dsh.novel-panel.companionPrevLayout.v1.'
 const RECENT_KEY = 'dsh.novel-panel.recent.v1'
+const BINDER_PREFIX = 'dsh.novel-panel.binder.v1.'
 
 function storage(): Storage | null {
   try {
@@ -205,6 +230,69 @@ function persistLayout(projectPath: string, layout: LayoutState): void {
     store.setItem(layoutKey(projectPath), JSON.stringify(layout))
   } catch {
     // Storage may be unavailable or full; the layout still works in memory.
+  }
+}
+
+function companionPrevKey(projectPath: string): string {
+  return COMPANION_PREV_PREFIX + encodeURIComponent(projectPath)
+}
+
+function loadCompanionPrevLayout(projectPath: string): LayoutState | null {
+  const store = storage()
+  if (!store) return null
+  try {
+    const raw = store.getItem(companionPrevKey(projectPath))
+    if (!raw) return null
+    return validateLayout(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+function persistCompanionPrevLayout(projectPath: string, layout: LayoutState): void {
+  const store = storage()
+  if (!store) return
+  try {
+    store.setItem(companionPrevKey(projectPath), JSON.stringify(layout))
+  } catch {
+    // Storage may be unavailable or full; toggling still works in memory.
+  }
+}
+
+function clearCompanionPrevLayout(projectPath: string): void {
+  const store = storage()
+  if (!store) return
+  try {
+    store.removeItem(companionPrevKey(projectPath))
+  } catch {
+    // ignore
+  }
+}
+
+function binderKey(projectPath: string): string {
+  return BINDER_PREFIX + encodeURIComponent(projectPath)
+}
+
+function loadBinderCollapsed(projectPath: string): string[] {
+  const store = storage()
+  if (!store) return []
+  try {
+    const raw = store.getItem(binderKey(projectPath))
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function persistBinderCollapsed(projectPath: string, ids: string[]): void {
+  const store = storage()
+  if (!store) return
+  try {
+    store.setItem(binderKey(projectPath), JSON.stringify(ids))
+  } catch {
+    // Storage may be unavailable or full; collapse state still works in memory.
   }
 }
 
@@ -253,6 +341,27 @@ export function flatScenes(project: ProjectView | null): SceneView[] {
   return project.outline.volumes.flatMap(volume => volume.chapters.flatMap(chapter => chapter.scenes))
 }
 
+/** Ancestor binder ids (root, volume, chapter) that must stay expanded to show a scene. */
+function binderPathForScene(project: ProjectView, sceneId: string): string[] {
+  for (const volume of project.outline.volumes) {
+    for (const chapter of volume.chapters) {
+      if (chapter.scenes.some(scene => scene.id === sceneId)) {
+        return [BINDER_ROOT_ID, volume.id, chapter.id]
+      }
+    }
+  }
+  return []
+}
+
+function binderPathForChapter(project: ProjectView, chapterId: string): string[] {
+  for (const volume of project.outline.volumes) {
+    if (volume.chapters.some(chapter => chapter.id === chapterId)) {
+      return [BINDER_ROOT_ID, volume.id, chapterId]
+    }
+  }
+  return []
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
@@ -271,7 +380,11 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     selection: null,
     anchors: [],
     anchorBusy: false,
+    companionComments: [],
+    companionBusy: false,
+    usage: emptyProjectUsage(),
     layout: defaultLayout(),
+    aiConfig: DEFAULT_AI_CONFIG,
     drafts: {},
     knownProjects: [],
     chatSessionIds: [],
@@ -280,11 +393,15 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     pollError: null,
     outlineSearch: '',
     outlineFilter: 'all',
-    collapsed: { volumes: [], chapters: [] },
+    collapsed: [],
   }
   const listeners = new Set<() => void>()
   const saveTimers = new Map<string, ReturnType<typeof setTimeout>>()
   let pollFailures = 0
+  const companionBaseline = new Map<string, Set<string>>()
+  const companionSeen = new Set<string>()
+  const companionQueue: Array<{ sceneId: string; paragraph: string; before: string; after: string; actionId: string }> = []
+  let companionProcessing = false
 
   const get = (): StudioState => state
   const set = (patch: Partial<StudioState>): void => {
@@ -366,6 +483,9 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
       }
     }
     cancelAllSaveTimers()
+    companionBaseline.clear()
+    companionSeen.clear()
+    companionQueue.length = 0
     set({ loading: true, error: null, notice: null })
     try {
       const project: ProjectView = await call('project/open', { path })
@@ -379,10 +499,30 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
         error: null,
         notice: null,
         layout,
+        aiConfig: DEFAULT_AI_CONFIG,
+        companionComments: [],
+        companionBusy: false,
+        usage: emptyProjectUsage(),
+        collapsed: loadBinderCollapsed(project.path),
         activeSceneId,
         selection: null,
         drafts: {},
       })
+      try {
+        const configValue = await call('aiConfig/read', { path: project.path })
+        if (state.project?.path === project.path) set({ aiConfig: normalizeAiConfig(configValue?.config) })
+      } catch {
+        // Keep the built-in defaults when the project AI config cannot be read.
+      }
+      try {
+        const commentsValue = await call('companion/list', { path: project.path })
+        if (state.project?.path === project.path) {
+          set({ companionComments: Array.isArray(commentsValue?.comments) ? commentsValue.comments as CompanionComment[] : [] })
+        }
+      } catch {
+        // Companion comments are ancillary; keep the empty list.
+      }
+      await loadUsage()
       rememberProject(project.path)
       const recent = [{ path: project.path, title: project.title }, ...state.recentProjects.filter(item => item.path !== project.path)].slice(0, 8)
       saveRecent(recent)
@@ -535,6 +675,7 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     const previous = state.activeSceneId
     if (previous && previous !== sceneId) await flushScene(previous)
     if (state.project?.path !== project.path) return
+    revealBinderPath(binderPathForScene(project, sceneId))
     set({
       activeSceneId: sceneId,
       ...(state.selection && state.selection.sceneId !== sceneId ? { selection: null } : {}),
@@ -683,6 +824,7 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
       const result = await call('outline/addScene', { path: project.path, chapterId, title })
       const next: ProjectView = result.project
       set({ project: next, activeSceneId: result.sceneId, drafts: { ...state.drafts } })
+      revealBinderPath(binderPathForChapter(next, chapterId))
       await loadDraftFor(next.path, result.sceneId)
     } catch (error) {
       set({ notice: tr('addSceneFailed', { error: errorMessage(error) }) })
@@ -694,7 +836,10 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     if (!project) return
     try {
       const result = await call('outline/addChapter', { path: project.path, volumeId, title })
-      if (state.project?.path === project.path) set({ project: result.project })
+      if (state.project?.path === project.path) {
+        set({ project: result.project })
+        revealBinderPath([BINDER_ROOT_ID, volumeId])
+      }
     } catch (error) {
       set({ notice: tr('addChapterFailed', { error: errorMessage(error) }) })
     }
@@ -792,7 +937,10 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     try {
       const result = await call('outline/addVolume', { path: project.path, title })
       const next: ProjectView = result.project
-      if (state.project?.path === project.path) set({ project: next })
+      if (state.project?.path === project.path) {
+        set({ project: next })
+        revealBinderPath([BINDER_ROOT_ID])
+      }
     } catch (error) {
       set({ notice: tr('addVolumeFailed', { error: errorMessage(error) }) })
     }
@@ -877,6 +1025,7 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     set({ anchorBusy: true })
     try {
       const result = await call('anchor/add', { path: project.path, sceneId, text })
+      void loadUsage()
       if (state.project?.path === project.path) {
         const anchor = result?.anchor as Anchor | undefined
         set({
@@ -962,6 +1111,39 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     commitLayout(presetLayout(kind))
   }
 
+  /** Standalone live-companion mode switch: toggles the layout and the companion.enabled config. */
+  async function setCompanionMode(enabled: boolean): Promise<void> {
+    const project = state.project
+    if (!project) return
+    const hasCompanion = listPanels(state.layout.root).some(panel => panel.kind === 'companion')
+    if (enabled) {
+      if (!hasCompanion) {
+        persistCompanionPrevLayout(project.path, state.layout)
+        commitLayout(presetLayout('companion'))
+      }
+      if (!state.aiConfig.companion.enabled) {
+        await saveAiConfig(normalizeAiConfig({ companion: { enabled: true } }, state.aiConfig))
+      }
+      return
+    }
+    if (hasCompanion) {
+      const previous = loadCompanionPrevLayout(project.path)
+      if (previous) {
+        commitLayout(previous)
+      } else {
+        let layout = state.layout
+        for (const panel of listPanels(layout.root).filter(candidate => candidate.kind === 'companion')) {
+          layout = removePanelFromLayout(layout, panel.id)
+        }
+        commitLayout(layout)
+      }
+      clearCompanionPrevLayout(project.path)
+    }
+    if (state.aiConfig.companion.enabled) {
+      await saveAiConfig(normalizeAiConfig({ companion: { enabled: false } }, state.aiConfig))
+    }
+  }
+
   function setNotice(notice: string | null): void {
     set({ notice })
   }
@@ -976,24 +1158,196 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
     set({ outlineFilter: value })
   }
 
-  function toggleVolumeCollapsed(id: string): void {
-    const volumes = state.collapsed.volumes
-    set({
-      collapsed: {
-        ...state.collapsed,
-        volumes: volumes.includes(id) ? volumes.filter(item => item !== id) : [...volumes, id],
-      },
-    })
+  function commitBinderCollapsed(ids: string[]): void {
+    set({ collapsed: ids })
+    if (state.project) persistBinderCollapsed(state.project.path, ids)
   }
 
-  function toggleChapterCollapsed(id: string): void {
-    const chapters = state.collapsed.chapters
-    set({
-      collapsed: {
-        ...state.collapsed,
-        chapters: chapters.includes(id) ? chapters.filter(item => item !== id) : [...chapters, id],
-      },
-    })
+  function toggleBinderCollapsed(id: string): void {
+    const collapsed = state.collapsed
+    commitBinderCollapsed(collapsed.includes(id) ? collapsed.filter(item => item !== id) : [...collapsed, id])
+  }
+
+  function setBinderCollapsed(ids: string[]): void {
+    commitBinderCollapsed([...new Set(ids)])
+  }
+
+  async function loadAiConfig(): Promise<{ config: AiConfig; defaults: AiConfig } | null> {
+    const project = state.project
+    if (!project) return null
+    try {
+      const value = await call('aiConfig/read', { path: project.path })
+      const config = normalizeAiConfig(value?.config)
+      const defaults = normalizeAiConfig(value?.defaults)
+      if (state.project?.path === project.path) set({ aiConfig: config })
+      return { config, defaults }
+    } catch (error) {
+      set({ notice: tr('loadAiConfigFailed', { error: errorMessage(error) }) })
+      return null
+    }
+  }
+
+  async function saveAiConfig(config: AiConfig): Promise<boolean> {
+    const project = state.project
+    if (!project) return false
+    try {
+      const value = await call('aiConfig/update', { path: project.path, config })
+      if (state.project?.path === project.path && value?.config) set({ aiConfig: normalizeAiConfig(value.config) })
+      return true
+    } catch (error) {
+      set({ notice: tr('saveAiConfigFailed', { error: errorMessage(error) }) })
+      return false
+    }
+  }
+
+  async function completeAiPrompt(field: string, instruction: string): Promise<string | null> {
+    const project = state.project
+    if (!project) return null
+    try {
+      const value = await call('aiConfig/complete', { path: project.path, field, instruction })
+      void loadUsage()
+      return typeof value?.text === 'string' ? value.text : null
+    } catch (error) {
+      set({ notice: tr('completeAiPromptFailed', { error: errorMessage(error) }) })
+      return null
+    }
+  }
+
+  async function runSelectionAction(actionId: string, text: string, before: string, after: string): Promise<string | null> {
+    const project = state.project
+    if (!project) return null
+    try {
+      const value = await call('selection/run', { path: project.path, actionId, text, before, after })
+      void loadUsage()
+      return typeof value?.text === 'string' ? value.text : null
+    } catch (error) {
+      set({ notice: tr('selectionRunFailed', { error: errorMessage(error) }) })
+      return null
+    }
+  }
+
+  /** Remember the paragraphs already present when companion mode becomes active for a scene. */
+  function armCompanion(sceneId: string, text: string): void {
+    const config = state.aiConfig.companion
+    const paragraphs = findCompanionParagraphs(text, { minChars: config.minChars, minLines: config.minLines })
+    companionBaseline.set(sceneId, new Set(paragraphs.map(paragraph => paragraph.key)))
+  }
+
+  /** Queue background commentary for newly completed paragraphs that meet the thresholds. */
+  function checkCompanion(sceneId: string, text: string): void {
+    const project = state.project
+    if (!project) return
+    const config = state.aiConfig.companion
+    if (!config.enabled) return
+    if (!listPanels(state.layout.root).some(panel => panel.kind === 'companion')) return
+    const actions = config.actions.filter(action => action.enabled)
+    if (actions.length === 0) return
+    const paragraphs = findCompanionParagraphs(text, { minChars: config.minChars, minLines: config.minLines })
+    if (paragraphs.length === 0) return
+    const baseline = companionBaseline.get(sceneId) ?? new Set<string>()
+    let queued = false
+    for (const paragraph of paragraphs) {
+      if (baseline.has(paragraph.key)) continue
+      baseline.add(paragraph.key)
+      for (const action of actions) {
+        const seenKey = `${sceneId}:${action.id}:${paragraph.key}`
+        if (companionSeen.has(seenKey)) continue
+        if (state.companionComments.some(comment =>
+          comment.sceneId === sceneId && comment.actionId === action.id && comment.paragraph === paragraph.text)) {
+          companionSeen.add(seenKey)
+          continue
+        }
+        companionSeen.add(seenKey)
+        companionQueue.push({
+          sceneId,
+          paragraph: paragraph.text,
+          before: text.slice(Math.max(0, paragraph.start - 2000), paragraph.start),
+          after: text.slice(paragraph.end, paragraph.end + 2000),
+          actionId: action.id,
+        })
+        queued = true
+      }
+    }
+    companionBaseline.set(sceneId, baseline)
+    if (queued) void processCompanionQueue()
+  }
+
+  async function processCompanionQueue(): Promise<void> {
+    if (companionProcessing) return
+    companionProcessing = true
+    if (!state.companionBusy) set({ companionBusy: true })
+    try {
+      while (companionQueue.length > 0) {
+        const item = companionQueue.shift()!
+        const project = state.project
+        if (!project) break
+        try {
+          const value = await call('companion/run', {
+            path: project.path,
+            sceneId: item.sceneId,
+            actionId: item.actionId,
+            paragraph: item.paragraph,
+            before: item.before,
+            after: item.after,
+          })
+          if (state.project?.path !== project.path) continue
+          const comment = value?.comment as CompanionComment | undefined
+          if (comment) set({ companionComments: [comment, ...state.companionComments].slice(0, 300) })
+          void loadUsage()
+        } catch (error) {
+          if (state.project?.path === project.path) {
+            set({ notice: tr('companionRunFailed', { error: errorMessage(error) }) })
+          }
+        }
+      }
+    } finally {
+      companionProcessing = false
+      if (state.companionBusy) set({ companionBusy: false })
+    }
+  }
+
+  async function loadCompanionComments(): Promise<void> {
+    const project = state.project
+    if (!project) return
+    try {
+      const value = await call('companion/list', { path: project.path })
+      if (state.project?.path !== project.path) return
+      set({ companionComments: Array.isArray(value?.comments) ? value.comments as CompanionComment[] : [] })
+    } catch {
+      // Companion comments are ancillary; keep the current list.
+    }
+  }
+
+  async function deleteCompanionComment(id: string): Promise<void> {
+    const project = state.project
+    if (!project) return
+    try {
+      await call('companion/delete', { path: project.path, id })
+      if (state.project?.path !== project.path) return
+      set({ companionComments: state.companionComments.filter(comment => comment.id !== id) })
+    } catch (error) {
+      set({ notice: tr('deleteCompanionFailed', { error: errorMessage(error) }) })
+    }
+  }
+
+  /** Refresh the project's persisted workbench token usage. */
+  async function loadUsage(): Promise<void> {
+    const project = state.project
+    if (!project) return
+    try {
+      const value = await call('usage/read', { path: project.path })
+      if (state.project?.path !== project.path) return
+      set({ usage: normalizeProjectUsage(value?.usage) })
+    } catch {
+      // Usage statistics are ancillary; keep the current totals.
+    }
+  }
+
+  /** Remove the given folder ids from the collapsed set so newly added/selected nodes stay visible. */
+  function revealBinderPath(ids: string[]): void {
+    if (ids.length === 0) return
+    const next = state.collapsed.filter(id => !ids.includes(id))
+    if (next.length !== state.collapsed.length) commitBinderCollapsed(next)
   }
 
   function dismissError(): void {
@@ -1042,11 +1396,21 @@ export function createStudioStore(rpc: RpcCall, tr: Translate): StudioActions {
       setRatio: setSplitRatio,
       setPanelParams,
       applyPreset,
+      setCompanionMode,
       setNotice,
       setOutlineSearch,
       setOutlineFilter,
-      toggleVolumeCollapsed,
-      toggleChapterCollapsed,
+      toggleBinderCollapsed,
+      setBinderCollapsed,
+      loadAiConfig,
+      saveAiConfig,
+      completeAiPrompt,
+      runSelectionAction,
+      armCompanion,
+      checkCompanion,
+      loadCompanionComments,
+      deleteCompanionComment,
+      loadUsage,
       dismissError,
     },
   }

@@ -3094,12 +3094,295 @@ var {
   safeDump
 } = yaml;
 
+// src/ai-config.ts
+var AI_CONFIG_FILE = ".novel/ai-config.json";
+var SELECTION_ACTION_LIMIT = 12;
+var COMPANION_ACTION_LIMIT = 10;
+var COMPANION_CONFIG_VERSION = 2;
+var AI_CONFIG_LIMITS = {
+  maxTokens: { min: 64, max: 8192, default: 800 },
+  passageLimit: { min: 200, max: 2e4, default: 6e3 },
+  contextMaxLines: { min: 20, max: 400, default: 120 },
+  companionMinChars: { min: 10, max: 2e3, default: 30 },
+  companionMinLines: { min: 1, max: 50, default: 3 },
+  companionDebounceMs: { min: 300, max: 1e4, default: 1200 }
+};
+var DEFAULT_CHAT_SYSTEM_PROMPT = [
+  "You are the writing assistant inside Novel Studio. You help the author plan, draft, and revise a long novel.",
+  "Use novel_read to inspect the project, outline, stats, or a scene, and novel_update to change scenes and chapters.",
+  "These are your only tools. Stay focused on the novel: discuss story, characters, structure, and prose, and make edits through the novel tools when the author asks."
+].join("\n");
+var DEFAULT_ANCHOR_SYSTEM_PROMPT = [
+  "You extract story coordinates from a passage of a novel.",
+  "Respond with ONLY a strict JSON object and no markdown, prose or explanation.",
+  "Use the same language as the passage.",
+  "Keys: summary (one sentence), characters (array of names), location (string),",
+  "storyTime (string), plotFunction (string, e.g. setup, turning point, climax, resolution, transition),",
+  "emotion (string), tags (array of short tags)."
+].join(" ");
+var DEFAULT_ANCHOR_USER_PROMPT = "Extract the story coordinates of this passage:\n\n{{passage}}";
+var DEFAULT_SELECTION_ACTION_PROMPT = "\u8BF7\u5904\u7406\u9009\u4E2D\u7684\u6587\u672C\uFF0C\u53EA\u8F93\u51FA\u5904\u7406\u540E\u7684\u7ED3\u679C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002";
+var DEFAULT_SELECTION_ACTIONS = [
+  {
+    id: "continue",
+    label: "\u8865\u5168",
+    prompt: "\u6839\u636E\u4E0A\u4E0B\u6587\u7EED\u5199\u9009\u4E2D\u7684\u6BB5\u843D\uFF0C\u4FDD\u6301\u4EBA\u7269\u3001\u60C5\u8282\u3001\u8BED\u6C14\u548C\u6587\u98CE\u4E00\u81F4\u3002\u53EA\u8F93\u51FA\u7EED\u5199\u7684\u5185\u5BB9\uFF0C\u4E0D\u8981\u91CD\u590D\u539F\u6587\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "append",
+    enabled: true
+  },
+  {
+    id: "polish",
+    label: "\u6DA6\u8272",
+    prompt: "\u6DA6\u8272\u9009\u4E2D\u7684\u5C0F\u8BF4\u6587\u672C\uFF1A\u4FDD\u7559\u539F\u610F\u3001\u60C5\u8282\u548C\u4EBA\u7269\u5173\u7CFB\uFF0C\u6539\u5584\u7528\u8BCD\u3001\u53E5\u5F0F\u3001\u8282\u594F\u4E0E\u753B\u9762\u611F\uFF0C\u4F7F\u8868\u8FBE\u66F4\u6D41\u7545\u81EA\u7136\u3002\u53EA\u8F93\u51FA\u6DA6\u8272\u540E\u7684\u6587\u672C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "replace",
+    enabled: true
+  },
+  {
+    id: "style",
+    label: "\u6587\u98CE\u4FEE\u6539",
+    prompt: "\u6539\u5199\u9009\u4E2D\u7684\u5C0F\u8BF4\u6587\u672C\uFF0C\u4F7F\u6587\u98CE\u66F4\u51B7\u5CFB\u514B\u5236\u3001\u7B80\u6D01\u6709\u529B\uFF1A\u591A\u7528\u77ED\u53E5\u548C\u5177\u4F53\u52A8\u4F5C\uFF0C\u5C11\u7528\u5F62\u5BB9\u8BCD\u548C\u76F4\u63A5\u6292\u60C5\uFF0C\u4FDD\u7559\u539F\u610F\u4E0E\u4EBA\u7269\u5173\u7CFB\u3002\u53EA\u8F93\u51FA\u6539\u5199\u540E\u7684\u6587\u672C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "replace",
+    enabled: true
+  }
+];
+var DEFAULT_COMPANION_ACTION_PROMPT = "\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u7B80\u77ED\u3001\u5177\u4F53\u7684\u4E92\u52A8\u53CD\u9988\uFF0C\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4E0D\u8981\u89E3\u91CA\u4F60\u7684\u4EFB\u52A1\u3002";
+var COMPANION_ROLE_ACTIONS = [
+  {
+    id: "roast",
+    label: "\u5410\u69FD",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u5634\u6BD2\u4F46\u5584\u610F\u7684\u5410\u69FD\u5F79\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u8FDB\u884C\u8F7B\u677E\u3001\u7280\u5229\u7684\u5410\u69FD\uFF1A\u6307\u51FA\u79BB\u8C31\u3001\u5C34\u5C2C\u3001\u8001\u5957\u6216\u903B\u8F91\u4E0D\u592A\u901A\u987A\u7684\u5730\u65B9\uFF0C\u53EF\u4EE5\u5E7D\u9ED8\u4E00\u70B9\uFF0C\u4F46\u4E0D\u8981\u4EBA\u8EAB\u653B\u51FB\uFF0C\u4E5F\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  {
+    id: "foil",
+    label: "\u6367\u54CF",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u64C5\u957F\u6367\u54CF\u7684\u642D\u6863\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u70ED\u60C5\u3001\u6367\u573A\u7684\u56DE\u5E94\uFF1A\u80AF\u5B9A\u5199\u5F97\u597D\u7684\u5730\u65B9\uFF0C\u987A\u7740\u4F5C\u8005\u7684\u601D\u8DEF\u8865\u5145\u4E00\u4E24\u53E5\u53CD\u5E94\u6216\u8FFD\u95EE\uFF0C\u50CF\u76F8\u58F0\u91CC\u7684\u6367\u54CF\u4E00\u6837\u63A5\u4F4F\u4F5C\u8005\u629B\u51FA\u7684\u6897\uFF0C\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  {
+    id: "jester",
+    label: "\u53E4\u7075\u7CBE\u602A\u7684\u9017\u54CF",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u53E4\u7075\u7CBE\u602A\u3001\u8111\u6D1E\u5F88\u5927\u7684\u9017\u54CF\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u6D3B\u6CFC\u6709\u8DA3\u7684\u5373\u5174\u53CD\u5E94\uFF1A\u7528\u5947\u601D\u5999\u60F3\u3001\u4FCF\u76AE\u8BDD\u6216\u51FA\u4EBA\u610F\u6599\u7684\u89D2\u5EA6\u70B9\u8BC4\u60C5\u8282\u548C\u4EBA\u7269\uFF0C\u53EF\u4EE5\u63D0\u51FA\u597D\u73A9\u7684\u5C0F\u70B9\u5B50\uFF0C\u4F46\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4FDD\u6301\u8F7B\u677E\u3002",
+    enabled: true
+  }
+];
+var DEFAULT_COMPANION_ACTIONS = [
+  {
+    id: "comment",
+    label: "\u8BC4\u8BBA",
+    prompt: "\u9605\u8BFB\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\uFF0C\u4EE5\u7F16\u8F91\u548C\u8BFB\u8005\u7684\u89D2\u5EA6\u7ED9\u51FA\u7B80\u77ED\u3001\u5177\u4F53\u7684\u4E92\u52A8\u8BC4\u8BBA\uFF1A\u6307\u51FA\u5199\u5F97\u597D\u7684\u5730\u65B9\u3001\u53EF\u80FD\u7684\u95EE\u9898\uFF08\u903B\u8F91\u3001\u8282\u594F\u3001\u4EBA\u7269\u3001\u7528\u8BCD\u7B49\uFF09\u4EE5\u53CA\u53EF\u9009\u7684\u6539\u8FDB\u5EFA\u8BAE\u3002\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4E0D\u8981\u4F7F\u7528 Markdown \u6807\u9898\uFF0C\u63A7\u5236\u5728 3 \u6761\u4EE5\u5185\u3002",
+    enabled: true
+  },
+  {
+    id: "organize",
+    label: "\u6574\u7406",
+    prompt: "\u6574\u7406\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\uFF1A\u7528\u7B80\u6D01\u7684\u8981\u70B9\u6982\u62EC\u8FD9\u4E00\u6BB5\u53D1\u751F\u4E86\u4EC0\u4E48\uFF08\u4EBA\u7269\u3001\u52A8\u4F5C\u3001\u5173\u952E\u4FE1\u606F\u3001\u60C5\u7EEA\u53D8\u5316\u3001\u4F0F\u7B14\u6216\u4E0E\u4E0A\u4E0B\u6587\u7684\u8854\u63A5\uFF09\uFF0C\u4FBF\u4E8E\u4F5C\u8005\u5FEB\u901F\u56DE\u987E\u3002\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  ...COMPANION_ROLE_ACTIONS.map((action) => ({ ...action }))
+];
+var DEFAULT_AI_CONFIG = {
+  chat: {
+    systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT,
+    extraInstructions: "",
+    includeProjectContext: true,
+    contextMaxLines: AI_CONFIG_LIMITS.contextMaxLines.default
+  },
+  anchor: {
+    systemPrompt: DEFAULT_ANCHOR_SYSTEM_PROMPT,
+    userPromptTemplate: DEFAULT_ANCHOR_USER_PROMPT,
+    maxTokens: AI_CONFIG_LIMITS.maxTokens.default,
+    passageLimit: AI_CONFIG_LIMITS.passageLimit.default,
+    provider: "",
+    model: ""
+  },
+  selection: {
+    showQuote: true,
+    showAnchor: true,
+    actions: DEFAULT_SELECTION_ACTIONS.map((action) => ({ ...action }))
+  },
+  companion: {
+    enabled: true,
+    mode: "brief",
+    version: COMPANION_CONFIG_VERSION,
+    minChars: AI_CONFIG_LIMITS.companionMinChars.default,
+    minLines: AI_CONFIG_LIMITS.companionMinLines.default,
+    debounceMs: AI_CONFIG_LIMITS.companionDebounceMs.default,
+    actions: DEFAULT_COMPANION_ACTIONS.map((action) => ({ ...action }))
+  }
+};
+function asRecord(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function text(value) {
+  return typeof value === "string" ? value : void 0;
+}
+function promptOr(value, fallback) {
+  const candidate = text(value);
+  return candidate !== void 0 && candidate.trim() !== "" ? candidate : fallback;
+}
+function clampInt(value, fallback, min, max) {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+function normalizeAiConfig(raw, base = DEFAULT_AI_CONFIG) {
+  const record = asRecord(raw);
+  const chat = asRecord(record.chat);
+  const anchor = asRecord(record.anchor);
+  const selection = asRecord(record.selection);
+  const companion = asRecord(record.companion);
+  const rawActions = Array.isArray(selection.actions) ? selection.actions : base.selection.actions;
+  const seen = /* @__PURE__ */ new Set();
+  const actions = rawActions.slice(0, SELECTION_ACTION_LIMIT).map((item, index) => normalizeSelectionAction(item, index, seen));
+  const companionVersion = typeof companion.version === "number" ? companion.version : 1;
+  let rawCompanionActions = Array.isArray(companion.actions) ? companion.actions : base.companion.actions;
+  if (Array.isArray(companion.actions) && companionVersion < COMPANION_CONFIG_VERSION) {
+    const existingIds = new Set(
+      rawCompanionActions.map((item) => text(asRecord(item).id)).filter((id) => typeof id === "string" && id !== "")
+    );
+    for (const role of COMPANION_ROLE_ACTIONS) {
+      if (!existingIds.has(role.id)) rawCompanionActions = [...rawCompanionActions, { ...role }];
+    }
+  }
+  const companionSeen = /* @__PURE__ */ new Set();
+  const companionActions = rawCompanionActions.slice(0, COMPANION_ACTION_LIMIT).map((item, index) => normalizeCompanionAction(item, index, companionSeen));
+  return {
+    chat: {
+      systemPrompt: promptOr(chat.systemPrompt, base.chat.systemPrompt),
+      extraInstructions: text(chat.extraInstructions) ?? base.chat.extraInstructions,
+      includeProjectContext: typeof chat.includeProjectContext === "boolean" ? chat.includeProjectContext : base.chat.includeProjectContext,
+      contextMaxLines: clampInt(
+        chat.contextMaxLines,
+        base.chat.contextMaxLines,
+        AI_CONFIG_LIMITS.contextMaxLines.min,
+        AI_CONFIG_LIMITS.contextMaxLines.max
+      )
+    },
+    anchor: {
+      systemPrompt: promptOr(anchor.systemPrompt, base.anchor.systemPrompt),
+      userPromptTemplate: promptOr(anchor.userPromptTemplate, base.anchor.userPromptTemplate),
+      maxTokens: clampInt(anchor.maxTokens, base.anchor.maxTokens, AI_CONFIG_LIMITS.maxTokens.min, AI_CONFIG_LIMITS.maxTokens.max),
+      passageLimit: clampInt(anchor.passageLimit, base.anchor.passageLimit, AI_CONFIG_LIMITS.passageLimit.min, AI_CONFIG_LIMITS.passageLimit.max),
+      provider: text(anchor.provider)?.trim() ?? base.anchor.provider,
+      model: text(anchor.model)?.trim() ?? base.anchor.model
+    },
+    selection: {
+      showQuote: typeof selection.showQuote === "boolean" ? selection.showQuote : base.selection.showQuote,
+      showAnchor: typeof selection.showAnchor === "boolean" ? selection.showAnchor : base.selection.showAnchor,
+      actions
+    },
+    companion: {
+      enabled: typeof companion.enabled === "boolean" ? companion.enabled : base.companion.enabled,
+      mode: companion.mode === "deep" ? "deep" : companion.mode === "brief" ? "brief" : base.companion.mode,
+      version: COMPANION_CONFIG_VERSION,
+      minChars: clampInt(companion.minChars, base.companion.minChars, AI_CONFIG_LIMITS.companionMinChars.min, AI_CONFIG_LIMITS.companionMinChars.max),
+      minLines: clampInt(companion.minLines, base.companion.minLines, AI_CONFIG_LIMITS.companionMinLines.min, AI_CONFIG_LIMITS.companionMinLines.max),
+      debounceMs: clampInt(companion.debounceMs, base.companion.debounceMs, AI_CONFIG_LIMITS.companionDebounceMs.min, AI_CONFIG_LIMITS.companionDebounceMs.max),
+      actions: companionActions
+    }
+  };
+}
+function normalizeSelectionAction(raw, index, seen) {
+  const record = asRecord(raw);
+  const rawId = text(record.id)?.trim() ?? "";
+  const baseAction = DEFAULT_SELECTION_ACTIONS.find((action) => action.id === rawId) ?? null;
+  let id = rawId;
+  if (id === "" || seen.has(id)) id = `action-${index + 1}`;
+  while (seen.has(id)) id = `${id}-${index + 1}`;
+  seen.add(id);
+  const label = text(record.label)?.trim();
+  const prompt = text(record.prompt);
+  const mode = record.mode === "append" || record.mode === "replace" ? record.mode : baseAction?.mode ?? "replace";
+  return {
+    id: id.slice(0, 60),
+    label: (label !== void 0 && label !== "" ? label : baseAction?.label ?? "AI \u52A8\u4F5C").slice(0, 40),
+    prompt: prompt !== void 0 && prompt.trim() !== "" ? prompt.slice(0, 4e3) : baseAction?.prompt ?? DEFAULT_SELECTION_ACTION_PROMPT,
+    mode,
+    enabled: typeof record.enabled === "boolean" ? record.enabled : baseAction?.enabled ?? true
+  };
+}
+function normalizeCompanionAction(raw, index, seen) {
+  const record = asRecord(raw);
+  const rawId = text(record.id)?.trim() ?? "";
+  const baseAction = DEFAULT_COMPANION_ACTIONS.find((action) => action.id === rawId) ?? null;
+  let id = rawId;
+  if (id === "" || seen.has(id)) id = `companion-${index + 1}`;
+  while (seen.has(id)) id = `${id}-${index + 1}`;
+  seen.add(id);
+  const label = text(record.label)?.trim();
+  const prompt = text(record.prompt);
+  return {
+    id: id.slice(0, 60),
+    label: (label !== void 0 && label !== "" ? label : baseAction?.label ?? "AI \u8BC4\u8BBA").slice(0, 40),
+    prompt: prompt !== void 0 && prompt.trim() !== "" ? prompt.slice(0, 4e3) : baseAction?.prompt ?? DEFAULT_COMPANION_ACTION_PROMPT,
+    enabled: typeof record.enabled === "boolean" ? record.enabled : baseAction?.enabled ?? true
+  };
+}
+function renderAnchorUserPrompt(template, passage) {
+  if (template.includes("{{passage}}")) return template.split("{{passage}}").join(passage);
+  return `${template.trimEnd()}
+
+${passage}`;
+}
+
+// src/usage.ts
+var USAGE_FILE = ".novel/ai-usage.json";
+var USAGE_FEATURES = ["companion", "selection", "completion", "anchor"];
+function emptyTokenUsageTotals() {
+  return { calls: 0, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
+}
+function emptyProjectUsage() {
+  return { totals: emptyTokenUsageTotals(), byFeature: {} };
+}
+function nonNegative(value) {
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+}
+function asRecord2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function normalizeTokenUsageTotals(raw) {
+  const record = asRecord2(raw);
+  return {
+    calls: nonNegative(record.calls),
+    inputTokens: nonNegative(record.inputTokens),
+    cacheReadTokens: nonNegative(record.cacheReadTokens),
+    cacheWriteTokens: nonNegative(record.cacheWriteTokens),
+    outputTokens: nonNegative(record.outputTokens)
+  };
+}
+function normalizeProjectUsage(raw) {
+  const record = asRecord2(raw);
+  const rawByFeature = asRecord2(record.byFeature);
+  const byFeature = {};
+  for (const feature of USAGE_FEATURES) {
+    if (rawByFeature[feature] !== void 0) byFeature[feature] = normalizeTokenUsageTotals(rawByFeature[feature]);
+  }
+  return {
+    totals: normalizeTokenUsageTotals(record.totals),
+    byFeature,
+    ...typeof record.updatedAt === "string" && record.updatedAt !== "" ? { updatedAt: record.updatedAt } : {}
+  };
+}
+function addTokenUsage(totals, usage) {
+  return {
+    calls: totals.calls + (usage.calls === void 0 ? 1 : nonNegative(usage.calls)),
+    inputTokens: totals.inputTokens + nonNegative(usage.inputTokens),
+    cacheReadTokens: totals.cacheReadTokens + nonNegative(usage.cacheReadTokens),
+    cacheWriteTokens: totals.cacheWriteTokens + nonNegative(usage.cacheWriteTokens),
+    outputTokens: totals.outputTokens + nonNegative(usage.outputTokens)
+  };
+}
+
 // src/core.ts
 var NOVEL_FILE = "novel.yml";
 var OUTLINE_FILE = "outline.yml";
 var SCHEMA = 1;
 var ANCHORS_FILE = ".novel/anchors.json";
 var MAX_ANCHORS = 500;
+var COMPANION_FILE = ".novel/companion.json";
+var MAX_COMPANION_COMMENTS = 300;
 var NovelError = class extends Error {
   code;
   details;
@@ -3110,12 +3393,12 @@ var NovelError = class extends Error {
     this.details = details;
   }
 };
-function sha1(text) {
-  return createHash("sha1").update(text, "utf8").digest("hex");
+function sha1(text2) {
+  return createHash("sha1").update(text2, "utf8").digest("hex");
 }
-function countWords(text) {
-  const cjk = text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu)?.length ?? 0;
-  const latin = text.replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu, " ").match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g)?.length ?? 0;
+function countWords(text2) {
+  const cjk = text2.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu)?.length ?? 0;
+  const latin = text2.replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu, " ").match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g)?.length ?? 0;
   return cjk + latin;
 }
 function str2(value, fallback = "") {
@@ -3124,9 +3407,9 @@ function str2(value, fallback = "") {
 function optionalStr(value) {
   return typeof value === "string" && value.length > 0 ? value : void 0;
 }
-function parseYamlFile(text, file) {
+function parseYamlFile(text2, file) {
   try {
-    return yaml.load(text);
+    return yaml.load(text2);
   } catch (error) {
     throw new NovelError("novel/invalid-yaml", `${file} is not valid YAML: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -3198,16 +3481,16 @@ async function isNovelProject(dir) {
 }
 async function readMeta(dir) {
   const root = resolveProject(dir);
-  let text;
+  let text2;
   try {
-    text = await fs.readFile(path.join(root, NOVEL_FILE), "utf8");
+    text2 = await fs.readFile(path.join(root, NOVEL_FILE), "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       throw new NovelError("novel/not-a-project", `${root} is not a novel project (missing ${NOVEL_FILE})`);
     }
     throw error;
   }
-  const raw = parseYamlFile(text, NOVEL_FILE) ?? {};
+  const raw = parseYamlFile(text2, NOVEL_FILE) ?? {};
   return {
     title: str2(raw.title) || path.basename(root),
     ...optionalStr(raw.author) !== void 0 ? { author: optionalStr(raw.author) } : {},
@@ -3217,16 +3500,16 @@ async function readMeta(dir) {
 }
 async function readOutline(dir) {
   const root = resolveProject(dir);
-  let text;
+  let text2;
   try {
-    text = await fs.readFile(path.join(root, OUTLINE_FILE), "utf8");
+    text2 = await fs.readFile(path.join(root, OUTLINE_FILE), "utf8");
   } catch (error) {
     if (error.code === "ENOENT") {
       throw new NovelError("novel/not-a-project", `${root} is not a novel project (missing ${OUTLINE_FILE})`);
     }
     throw error;
   }
-  return normalizeOutline(parseYamlFile(text, OUTLINE_FILE));
+  return normalizeOutline(parseYamlFile(text2, OUTLINE_FILE));
 }
 function findScene(outline, sceneId) {
   for (const volume of outline.volumes) {
@@ -3258,10 +3541,10 @@ async function readTextOrEmpty(file) {
     throw error;
   }
 }
-async function writeFileAtomic(file, text) {
+async function writeFileAtomic(file, text2) {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(temporary, text, "utf8");
+  await fs.writeFile(temporary, text2, "utf8");
   await fs.rename(temporary, file);
 }
 var locks = /* @__PURE__ */ new Map();
@@ -3311,19 +3594,19 @@ async function projectView(dir) {
       for (const scene of chapter.scenes) {
         const file = resolveSceneFile(root, scene.file);
         let exists = false;
-        let text = "";
+        let text2 = "";
         try {
           const stat = await fs.stat(file);
           exists = stat.isFile();
-          if (exists) text = await fs.readFile(file, "utf8");
+          if (exists) text2 = await fs.readFile(file, "utf8");
         } catch (error) {
           if (error.code !== "ENOENT") throw error;
         }
-        const words = countWords(text);
+        const words = countWords(text2);
         totalWords += words;
         chapterWords += words;
         sceneCount += 1;
-        scenes.push({ ...scene, words, exists, revision: sha1(text) });
+        scenes.push({ ...scene, words, exists, revision: sha1(text2) });
       }
       chapters.push({ ...chapter, scenes, words: chapterWords, sceneCount: scenes.length });
     }
@@ -3345,11 +3628,11 @@ async function readScene(dir, sceneId) {
   const outline = await readOutline(root);
   const { scene } = findScene(outline, sceneId);
   const file = resolveSceneFile(root, scene.file);
-  const text = await readTextOrEmpty(file);
-  return { sceneId, title: scene.title, file: scene.file, text, revision: sha1(text), words: countWords(text) };
+  const text2 = await readTextOrEmpty(file);
+  return { sceneId, title: scene.title, file: scene.file, text: text2, revision: sha1(text2), words: countWords(text2) };
 }
-async function writeScene(dir, sceneId, text, baseRevision) {
-  if (typeof text !== "string") throw new NovelError("novel/invalid-input", "text must be a string");
+async function writeScene(dir, sceneId, text2, baseRevision) {
+  if (typeof text2 !== "string") throw new NovelError("novel/invalid-input", "text must be a string");
   return withProjectLock(dir, async () => {
     const root = resolveProject(dir);
     const outline = await readOutline(root);
@@ -3364,11 +3647,11 @@ async function writeScene(dir, sceneId, text, baseRevision) {
         { currentRevision, baseRevision }
       );
     }
-    await writeFileAtomic(file, text);
+    await writeFileAtomic(file, text2);
     return {
       sceneId,
-      revision: sha1(text),
-      words: countWords(text),
+      revision: sha1(text2),
+      words: countWords(text2),
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     };
   });
@@ -3647,8 +3930,8 @@ async function createProject(dir, title) {
 var CHAT_SESSIONS_FILE = ".novel/chat-sessions.json";
 async function readChatSessions(root) {
   try {
-    const text = await fs.readFile(path.join(root, CHAT_SESSIONS_FILE), "utf8");
-    const parsed = JSON.parse(text);
+    const text2 = await fs.readFile(path.join(root, CHAT_SESSIONS_FILE), "utf8");
+    const parsed = JSON.parse(text2);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((item) => typeof item === "object" && item !== null && typeof item.sessionId === "string").map((item) => ({
       sessionId: item.sessionId,
@@ -3661,6 +3944,49 @@ async function readChatSessions(root) {
 }
 async function listChatSessions(dir) {
   return readChatSessions(resolveProject(dir));
+}
+async function readAiConfig(dir) {
+  const root = resolveProject(dir);
+  try {
+    const text2 = await fs.readFile(path.join(root, AI_CONFIG_FILE), "utf8");
+    return normalizeAiConfig(JSON.parse(text2));
+  } catch {
+    return normalizeAiConfig(void 0);
+  }
+}
+async function writeAiConfig(dir, patch) {
+  const root = resolveProject(dir);
+  return withProjectLock(root, async () => {
+    const current = await readAiConfig(root);
+    const next = normalizeAiConfig(patch, current);
+    await writeFileAtomic(path.join(root, AI_CONFIG_FILE), JSON.stringify(next, null, 2) + "\n");
+    return next;
+  });
+}
+async function readProjectUsage(dir) {
+  const root = resolveProject(dir);
+  try {
+    const text2 = await fs.readFile(path.join(root, USAGE_FILE), "utf8");
+    return normalizeProjectUsage(JSON.parse(text2));
+  } catch {
+    return emptyProjectUsage();
+  }
+}
+async function recordProjectUsage(dir, feature, usage) {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir);
+    const current = await readProjectUsage(root);
+    const next = {
+      totals: addTokenUsage(current.totals, usage),
+      byFeature: {
+        ...current.byFeature,
+        [feature]: addTokenUsage(current.byFeature[feature] ?? emptyTokenUsageTotals(), usage)
+      },
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await writeFileAtomic(path.join(root, USAGE_FILE), JSON.stringify(next, null, 2) + "\n");
+    return next;
+  });
 }
 async function addChatSession(dir, sessionId) {
   if (typeof sessionId !== "string" || sessionId.trim() === "") {
@@ -3678,8 +4004,8 @@ async function addChatSession(dir, sessionId) {
 }
 async function readAnchors(root) {
   try {
-    const text = await fs.readFile(path.join(root, ANCHORS_FILE), "utf8");
-    const parsed = JSON.parse(text);
+    const text2 = await fs.readFile(path.join(root, ANCHORS_FILE), "utf8");
+    const parsed = JSON.parse(text2);
     if (!Array.isArray(parsed)) return [];
     return parsed.map((item) => {
       if (typeof item !== "object" || item === null) return null;
@@ -3761,25 +4087,82 @@ async function deleteAnchor(dir, id) {
     return { project: await projectView(root) };
   });
 }
+async function readCompanionComments(root) {
+  try {
+    const text2 = await fs.readFile(path.join(root, COMPANION_FILE), "utf8");
+    const parsed = JSON.parse(text2);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((item) => {
+      if (typeof item !== "object" || item === null) return null;
+      const id = str2(item.id);
+      if (!id) return null;
+      return {
+        id,
+        sceneId: str2(item.sceneId),
+        actionId: str2(item.actionId),
+        actionLabel: str2(item.actionLabel),
+        paragraph: str2(item.paragraph),
+        text: str2(item.text),
+        createdAt: str2(item.createdAt) || (/* @__PURE__ */ new Date(0)).toISOString()
+      };
+    }).filter((comment) => comment !== null);
+  } catch {
+    return [];
+  }
+}
+async function writeCompanionComments(root, comments) {
+  await writeFileAtomic(path.join(root, COMPANION_FILE), JSON.stringify(comments, null, 2));
+}
+function nextCompanionCommentId(comments) {
+  let max = 0;
+  for (const comment of comments) {
+    const match = /(\d+)$/.exec(comment.id);
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  let next = max + 1;
+  const taken = new Set(comments.map((comment) => comment.id));
+  while (taken.has(`c-${String(next).padStart(3, "0")}`)) next += 1;
+  return `c-${String(next).padStart(3, "0")}`;
+}
+async function listCompanionComments(dir) {
+  return withProjectLock(dir, async () => readCompanionComments(resolveProject(dir)));
+}
+async function addCompanionComment(dir, input) {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir);
+    const comments = await readCompanionComments(root);
+    const created = {
+      ...input,
+      id: nextCompanionCommentId(comments),
+      createdAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    comments.push(created);
+    if (comments.length > MAX_COMPANION_COMMENTS) comments.splice(0, comments.length - MAX_COMPANION_COMMENTS);
+    await writeCompanionComments(root, comments);
+    return { comment: created };
+  });
+}
+async function deleteCompanionComment(dir, id) {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir);
+    const comments = await readCompanionComments(root);
+    const index = comments.findIndex((comment) => comment.id === id);
+    if (index === -1) throw new NovelError("novel/comment-not-found", `No companion comment with id "${id}"`);
+    comments.splice(index, 1);
+    await writeCompanionComments(root, comments);
+    return { deleted: true };
+  });
+}
 
 // src/host.ts
 var CHANNEL = "/novel";
-var inject = ["tools", "connection", "llm", "agentDefaultModel"];
+var inject = ["tools", "connection"];
 var JSON_OUTPUT = {
   schema: { type: "object" },
   render: (_args, value) => [
     { type: "text", text: JSON.stringify(value, null, 2) }
   ]
 };
-var ANCHOR_SYSTEM_PROMPT = [
-  "You extract story coordinates from a passage of a novel.",
-  "Respond with ONLY a strict JSON object and no markdown, prose or explanation.",
-  "Use the same language as the passage.",
-  "Keys: summary (one sentence), characters (array of names), location (string),",
-  "storyTime (string), plotFunction (string, e.g. setup, turning point, climax, resolution, transition),",
-  "emotion (string), tags (array of short tags)."
-].join(" ");
-var ANCHOR_USER_PREFIX = "Extract the story coordinates of this passage:\n\n";
 function emptyCoordinates() {
   return { summary: "", characters: [], location: "", storyTime: "", plotFunction: "", emotion: "", tags: [] };
 }
@@ -3797,14 +4180,14 @@ function asStringArray(value, maxItems, maxLength) {
   }
   return [];
 }
-function parseCoordinates(text) {
-  const start = text.indexOf("{");
+function parseCoordinates(text2) {
+  const start = text2.indexOf("{");
   if (start === -1) throw new Error("\u6A21\u578B\u672A\u8FD4\u56DE JSON \u5BF9\u8C61");
   let depth = 0;
   let inString = false;
   let escaped = false;
-  for (let index = start; index < text.length; index += 1) {
-    const char = text[index];
+  for (let index = start; index < text2.length; index += 1) {
+    const char = text2[index];
     if (inString) {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
@@ -3816,7 +4199,7 @@ function parseCoordinates(text) {
     else if (char === "}") {
       depth -= 1;
       if (depth === 0) {
-        const raw = JSON.parse(text.slice(start, index + 1));
+        const raw = JSON.parse(text2.slice(start, index + 1));
         return {
           summary: asString(raw.summary, 240),
           characters: asStringArray(raw.characters, 12, 40),
@@ -3831,34 +4214,334 @@ function parseCoordinates(text) {
   }
   throw new Error("\u6A21\u578B\u8FD4\u56DE\u7684 JSON \u4E0D\u5B8C\u6574");
 }
-async function parseAnchorCoordinates(ctx, passage) {
+function tokenUsageFromChunk(chunk) {
+  if (chunk?.type !== "usage") return null;
+  const usage = chunk.usage;
+  if (usage === null || typeof usage !== "object") return null;
+  const count = (value) => {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+  };
+  return {
+    calls: 1,
+    inputTokens: count(usage.inputTokens),
+    cacheReadTokens: count(usage.cacheReadTokens),
+    cacheWriteTokens: count(usage.cacheWriteTokens),
+    outputTokens: count(usage.outputTokens)
+  };
+}
+async function recordUsage(dir, feature, usage) {
+  if (usage === null) return;
+  try {
+    await recordProjectUsage(dir, feature, usage);
+  } catch {
+  }
+}
+async function parseAnchorCoordinates(ctx, dir, passage) {
+  const anchor = (await readAiConfig(dir)).anchor;
+  const llm = ctx.get?.("llm");
+  if (!llm) throw new Error("the Host LLM service is unavailable");
+  let provider = anchor.provider;
+  let model = anchor.model;
+  if (!provider || !model) {
+    const selection = ctx.get?.("agentDefaultModel")?.currentSelection?.() ?? {};
+    if (!provider) provider = selection.provider;
+    if (!model) model = selection.model;
+  }
+  if (!provider || !model) throw new Error("no model route is configured for this Host");
+  const config = await llm.resolveCallConfig({ provider, model, maxTokens: anchor.maxTokens });
+  const limitedPassage = String(passage).slice(0, anchor.passageLimit);
+  const messages = [{
+    role: "user",
+    content: [{ type: "text", text: renderAnchorUserPrompt(anchor.userPromptTemplate, limitedPassage) }],
+    source: { kind: "dsh-novel-panel" }
+  }];
+  let text2 = "";
+  let usage = null;
+  try {
+    for await (const chunk of llm.stream({
+      ...config,
+      messages,
+      system: anchor.systemPrompt,
+      purpose: "novel-anchor"
+    })) {
+      if (chunk?.type === "usage") usage = tokenUsageFromChunk(chunk);
+      if (chunk?.type === "text-delta") text2 += chunk.text;
+      if (chunk?.type === "finish" && chunk.reason?.kind === "error") {
+        const failure = chunk.reason.failure;
+        throw new Error(`\u6A21\u578B\u8DEF\u7531\u5931\u8D25\uFF1A${failure?.message ?? failure?.code ?? "unknown model error"}`);
+      }
+    }
+  } finally {
+    await recordUsage(dir, "anchor", usage);
+  }
+  if (!text2.trim()) throw new Error("\u6A21\u578B\u8DEF\u7531\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9");
+  return parseCoordinates(text2);
+}
+var AI_COMPLETE_FIELDS = ["chat.systemPrompt", "chat.extraInstructions", "anchor.systemPrompt", "anchor.userPromptTemplate", "selectionAction.prompt", "companionAction.prompt"];
+function isAiCompleteField(value) {
+  return typeof value === "string" && AI_COMPLETE_FIELDS.includes(value);
+}
+function stripCodeFence(text2) {
+  const trimmed = text2.trim();
+  if (!trimmed.startsWith("```")) return trimmed;
+  const lines = trimmed.split("\n");
+  if (lines.length >= 2 && lines[lines.length - 1].trim() === "```") {
+    return lines.slice(1, -1).join("\n").trim();
+  }
+  return trimmed;
+}
+function completionSystemPrompt(field) {
+  const common2 = [
+    "You are a prompt engineer helping an author configure the AI features of Novel Studio, a long-form novel writing workbench.",
+    "Turn the author's rough, vague instruction into a complete, well-structured prompt.",
+    "Output ONLY the completed prompt text. No markdown fences, no explanations, no surrounding quotes.",
+    "Use the same language as the author's instruction."
+  ];
+  if (field === "chat.systemPrompt") {
+    return [
+      ...common2,
+      "Target: the system prompt (persona) of the Novel Studio writing assistant.",
+      "The assistant can only use novel_read and novel_update tools to inspect and change the novel project; keep that tool usage clear when relevant.",
+      "Describe the role, expertise, working process, and what the assistant should focus on."
+    ].join(" ");
+  }
+  if (field === "chat.extraInstructions") {
+    return [
+      ...common2,
+      "Target: additional instructions appended after the writing assistant persona.",
+      "Focus on writing style, tone, rules, taboos, output preferences and collaboration habits. Keep it actionable and concise."
+    ].join(" ");
+  }
+  if (field === "anchor.systemPrompt") {
+    return [
+      ...common2,
+      "Target: the system prompt for extracting story coordinates from a passage of a novel.",
+      "It MUST keep the strict output contract: respond with ONLY a strict JSON object and no markdown, prose or explanation, with keys summary (string, one sentence), characters (array of names), location (string), storyTime (string), plotFunction (string), emotion (string), tags (array of short tags).",
+      "Keep the requirement to use the same language as the passage."
+    ].join(" ");
+  }
+  if (field === "anchor.userPromptTemplate") {
+    return [
+      ...common2,
+      "Target: the user prompt template for extracting story coordinates.",
+      "It MUST contain the literal placeholder {{passage}} where the selected passage is inserted.",
+      "Tell the model to extract the story coordinates as JSON."
+    ].join(" ");
+  }
+  if (field === "selectionAction.prompt") {
+    return [
+      ...common2,
+      "Target: the instruction prompt for an AI action applied to selected text in the Novel Studio writing panel.",
+      "Describe how the model should transform the selected passage (for example continue, polish, or rewrite in a style).",
+      "It should tell the model to output only the transformed text with no explanations or markdown fences, so the result can be applied to the manuscript."
+    ].join(" ");
+  }
+  return [
+    ...common2,
+    "Target: the instruction prompt for live commentary shown in the Novel Studio sidebar after a completed paragraph.",
+    "Describe what kind of feedback or summary the model should give about the paragraph (for example critique, organize key points, or suggest follow-up ideas).",
+    "It should tell the model NOT to rewrite the manuscript, to keep the response concise and concrete, and to answer in the same language as the paragraph."
+  ].join(" ");
+}
+async function completeAiPrompt(ctx, dir, field, instruction) {
   const llm = ctx.get?.("llm");
   if (!llm) throw new Error("the Host LLM service is unavailable");
   const selection = ctx.get?.("agentDefaultModel")?.currentSelection?.() ?? {};
   const provider = selection.provider;
   const model = selection.model;
   if (!provider || !model) throw new Error("no model route is configured for this Host");
-  const config = await llm.resolveCallConfig({ provider, model, maxTokens: 800 });
+  const config = await llm.resolveCallConfig({ provider, model, maxTokens: 1500 });
   const messages = [{
     role: "user",
-    content: [{ type: "text", text: `${ANCHOR_USER_PREFIX}${String(passage).slice(0, 6e3)}` }],
+    content: [{ type: "text", text: `Author's rough instruction:
+
+${instruction.slice(0, 4e3)}` }],
     source: { kind: "dsh-novel-panel" }
   }];
-  let text = "";
-  for await (const chunk of llm.stream({
-    ...config,
-    messages,
-    system: ANCHOR_SYSTEM_PROMPT,
-    purpose: "novel-anchor"
-  })) {
-    if (chunk?.type === "text-delta") text += chunk.text;
-    if (chunk?.type === "finish" && chunk.reason?.kind === "error") {
-      const failure = chunk.reason.failure;
-      throw new Error(`\u6A21\u578B\u8DEF\u7531\u5931\u8D25\uFF1A${failure?.message ?? failure?.code ?? "unknown model error"}`);
+  let text2 = "";
+  let usage = null;
+  try {
+    for await (const chunk of llm.stream({
+      ...config,
+      messages,
+      system: completionSystemPrompt(field),
+      purpose: "novel-ai-config"
+    })) {
+      if (chunk?.type === "usage") usage = tokenUsageFromChunk(chunk);
+      if (chunk?.type === "text-delta") text2 += chunk.text;
+      if (chunk?.type === "finish" && chunk.reason?.kind === "error") {
+        const failure = chunk.reason.failure;
+        throw new Error(`\u6A21\u578B\u8DEF\u7531\u5931\u8D25\uFF1A${failure?.message ?? failure?.code ?? "unknown model error"}`);
+      }
     }
+  } finally {
+    await recordUsage(dir, "completion", usage);
   }
-  if (!text.trim()) throw new Error("\u6A21\u578B\u8DEF\u7531\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9");
-  return parseCoordinates(text);
+  let cleaned = stripCodeFence(text2);
+  if (!cleaned) throw new Error("\u6A21\u578B\u8DEF\u7531\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9");
+  if (field === "anchor.userPromptTemplate" && !cleaned.includes("{{passage}}")) {
+    cleaned = `${cleaned.trimEnd()}
+
+{{passage}}`;
+  }
+  if (field === "anchor.systemPrompt" && !/\bJSON\b/i.test(cleaned)) {
+    cleaned = `${cleaned.trimEnd()}
+
+Respond with ONLY a strict JSON object with keys summary, characters, location, storyTime, plotFunction, emotion, tags.`;
+  }
+  return cleaned.slice(0, 12e3);
+}
+async function runSelectionAction(ctx, dir, action, input) {
+  const llm = ctx.get?.("llm");
+  if (!llm) throw new Error("the Host LLM service is unavailable");
+  const selection = ctx.get?.("agentDefaultModel")?.currentSelection?.() ?? {};
+  const provider = selection.provider;
+  const model = selection.model;
+  if (!provider || !model) throw new Error("no model route is configured for this Host");
+  const config = await llm.resolveCallConfig({ provider, model, maxTokens: 2e3 });
+  const parts = [];
+  if (input.before.trim() !== "") parts.push(`Context before the selection:
+${input.before.slice(-1500)}`);
+  parts.push(`Selected passage (apply the instruction to this text):
+${input.text.slice(0, 8e3)}`);
+  if (input.after.trim() !== "") parts.push(`Context after the selection:
+${input.after.slice(0, 1500)}`);
+  const messages = [{
+    role: "user",
+    content: [{ type: "text", text: parts.join("\n\n") }],
+    source: { kind: "dsh-novel-panel" }
+  }];
+  let text2 = "";
+  let usage = null;
+  try {
+    for await (const chunk of llm.stream({
+      ...config,
+      messages,
+      system: action.prompt,
+      purpose: "novel-selection-action"
+    })) {
+      if (chunk?.type === "usage") usage = tokenUsageFromChunk(chunk);
+      if (chunk?.type === "text-delta") text2 += chunk.text;
+      if (chunk?.type === "finish" && chunk.reason?.kind === "error") {
+        const failure = chunk.reason.failure;
+        throw new Error(`\u6A21\u578B\u8DEF\u7531\u5931\u8D25\uFF1A${failure?.message ?? failure?.code ?? "unknown model error"}`);
+      }
+    }
+  } finally {
+    await recordUsage(dir, "selection", usage);
+  }
+  const cleaned = stripCodeFence(text2);
+  if (!cleaned) throw new Error("\u6A21\u578B\u8DEF\u7531\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9");
+  return cleaned.slice(0, 2e4);
+}
+var COMPANION_MODE_INSTRUCTIONS = {
+  brief: "Keep your response brief and light: focus on this paragraph only and give a quick reaction or simple evaluation in a few sentences; do not over-analyze.",
+  deep: "Go deeper: use the provided work context (outline, scene summaries, story anchors and surrounding text) to think about connections, character arcs, foreshadowing, continuity, themes and the bigger picture, and give a thoughtful review or reflection rather than a quick reaction."
+};
+async function buildCompanionWorkContext(dir, sceneId) {
+  try {
+    const [meta, outline, anchors] = await Promise.all([
+      readMeta(dir),
+      readOutline(dir),
+      listAnchors(dir).catch(() => [])
+    ]);
+    const lines = [];
+    lines.push(`Work: ${meta.title}${meta.author ? ` by ${meta.author}` : ""}`);
+    if (meta.description) lines.push(`Description: ${meta.description}`);
+    let currentSceneLine = "";
+    let sceneCount = 0;
+    for (const volume of outline.volumes) {
+      lines.push(`Volume: ${volume.title}${volume.summary ? ` \u2014 ${volume.summary}` : ""}`);
+      for (const chapter of volume.chapters) {
+        lines.push(`  Chapter: ${chapter.title}${chapter.summary ? ` \u2014 ${chapter.summary}` : ""}`);
+        for (const scene of chapter.scenes) {
+          sceneCount += 1;
+          const details = [
+            scene.status,
+            scene.pov ? `POV ${scene.pov}` : "",
+            scene.summary ?? "",
+            scene.conflict ? `conflict: ${scene.conflict}` : "",
+            scene.hook ? `hook: ${scene.hook}` : "",
+            scene.foreshadowing ? `foreshadowing: ${scene.foreshadowing}` : "",
+            scene.notes ? `notes: ${scene.notes}` : ""
+          ].filter(Boolean);
+          lines.push(`    Scene: ${scene.title}${details.length > 0 ? ` (${details.join("; ")})` : ""}`);
+          if (scene.id === sceneId) {
+            currentSceneLine = `Current scene: ${scene.title}${details.length > 0 ? ` (${details.join("; ")})` : ""}`;
+          }
+        }
+      }
+    }
+    lines.push(`Total scenes: ${sceneCount}`);
+    if (currentSceneLine !== "") lines.push(currentSceneLine);
+    if (anchors.length > 0) {
+      lines.push("Story anchors:");
+      for (const anchor of anchors.slice(-20)) {
+        const parts = [
+          anchor.summary,
+          anchor.characters.length > 0 ? `characters: ${anchor.characters.join(", ")}` : "",
+          anchor.location ? `location: ${anchor.location}` : "",
+          anchor.storyTime ? `time: ${anchor.storyTime}` : "",
+          anchor.tags.length > 0 ? `tags: ${anchor.tags.join(", ")}` : ""
+        ].filter(Boolean);
+        if (parts.length > 0) lines.push(`  - ${parts.join(" | ")}`);
+      }
+    }
+    return lines.join("\n").slice(0, 7e3);
+  } catch {
+    return "";
+  }
+}
+async function runCompanionAction(ctx, dir, action, input, mode, workContext) {
+  const llm = ctx.get?.("llm");
+  if (!llm) throw new Error("the Host LLM service is unavailable");
+  const selection = ctx.get?.("agentDefaultModel")?.currentSelection?.() ?? {};
+  const provider = selection.provider;
+  const model = selection.model;
+  if (!provider || !model) throw new Error("no model route is configured for this Host");
+  const config = await llm.resolveCallConfig({ provider, model, maxTokens: mode === "deep" ? 1600 : 600 });
+  const parts = [];
+  if (mode === "deep" && workContext.trim() !== "") {
+    parts.push(`Work context (for deeper reflection):
+${workContext}`);
+  }
+  const contextLimit = mode === "deep" ? 2e3 : 300;
+  if (input.before.trim() !== "") parts.push(`Context before the paragraph:
+${input.before.slice(-contextLimit)}`);
+  parts.push(`Paragraph to review:
+${input.paragraph.slice(0, mode === "deep" ? 4e3 : 2e3)}`);
+  if (input.after.trim() !== "") parts.push(`Context after the paragraph:
+${input.after.slice(0, contextLimit)}`);
+  const messages = [{
+    role: "user",
+    content: [{ type: "text", text: parts.join("\n\n") }],
+    source: { kind: "dsh-novel-panel" }
+  }];
+  let text2 = "";
+  let usage = null;
+  try {
+    for await (const chunk of llm.stream({
+      ...config,
+      messages,
+      system: `${action.prompt}
+
+${COMPANION_MODE_INSTRUCTIONS[mode]}`,
+      purpose: "novel-companion"
+    })) {
+      if (chunk?.type === "usage") usage = tokenUsageFromChunk(chunk);
+      if (chunk?.type === "text-delta") text2 += chunk.text;
+      if (chunk?.type === "finish" && chunk.reason?.kind === "error") {
+        const failure = chunk.reason.failure;
+        throw new Error(`\u6A21\u578B\u8DEF\u7531\u5931\u8D25\uFF1A${failure?.message ?? failure?.code ?? "unknown model error"}`);
+      }
+    }
+  } finally {
+    await recordUsage(dir, "companion", usage);
+  }
+  const cleaned = stripCodeFence(text2);
+  if (!cleaned) throw new Error("\u6A21\u578B\u8DEF\u7531\u8FD4\u56DE\u4E86\u7A7A\u5185\u5BB9");
+  return cleaned.slice(0, 8e3);
 }
 function expandHome(input) {
   if (input === "~") return os.homedir();
@@ -3905,165 +4588,239 @@ function summarizeProject(project) {
   };
 }
 function apply(ctx) {
-  ctx.effect(() => ctx.connection.rpc.handle(CHANNEL, async (endpoint, payload) => {
-    try {
-      switch (endpoint) {
-        case "project/open":
-          return { ok: true, value: await projectView(projectDir(payload)) };
-        case "project/create": {
-          const dir = projectDir(payload);
-          const title = typeof payload?.title === "string" ? payload.title : void 0;
-          return { ok: true, value: await createProject(dir, title) };
-        }
-        case "project/probe": {
-          const dir = projectDir(payload);
-          const novel = await isNovelProject(dir);
-          if (!novel) return { ok: true, value: { path: dir, novel: false } };
-          const meta = await readMeta(dir);
-          return { ok: true, value: { path: dir, novel: true, title: meta.title } };
-        }
-        case "project/revision":
-          return { ok: true, value: { revision: await projectRevision(projectDir(payload)) } };
-        case "scene/read":
-          return { ok: true, value: await readScene(projectDir(payload), String(payload?.sceneId ?? "")) };
-        case "scene/write": {
-          const result = await writeScene(
-            projectDir(payload),
-            String(payload?.sceneId ?? ""),
-            typeof payload?.text === "string" ? payload.text : "",
-            typeof payload?.baseRevision === "string" ? payload.baseRevision : void 0
-          );
-          return { ok: true, value: result };
-        }
-        case "outline/updateScene": {
-          const patch = payload?.patch ?? {};
-          return {
-            ok: true,
-            value: await updateScene(projectDir(payload), String(payload?.sceneId ?? ""), patch)
-          };
-        }
-        case "outline/addScene": {
-          const result = await addScene(
-            projectDir(payload),
-            String(payload?.chapterId ?? ""),
-            typeof payload?.title === "string" ? payload.title : void 0
-          );
-          return { ok: true, value: result };
-        }
-        case "outline/addChapter": {
-          const result = await addChapter(
-            projectDir(payload),
-            String(payload?.volumeId ?? ""),
-            typeof payload?.title === "string" ? payload.title : void 0
-          );
-          return { ok: true, value: result };
-        }
-        case "outline/updateChapter": {
-          const patch = payload?.patch ?? {};
-          if (typeof payload?.title === "string") patch.title = payload.title;
-          return {
-            ok: true,
-            value: await updateChapter(projectDir(payload), String(payload?.chapterId ?? ""), patch)
-          };
-        }
-        case "outline/moveChapter":
-          return {
-            ok: true,
-            value: await moveChapter(
-              projectDir(payload),
-              String(payload?.chapterId ?? ""),
-              payload?.direction === "up" ? "up" : "down"
-            )
-          };
-        case "outline/deleteChapter":
-          return { ok: true, value: await deleteChapter(projectDir(payload), String(payload?.chapterId ?? "")) };
-        case "outline/addVolume": {
-          const result = await addVolume(
-            projectDir(payload),
-            typeof payload?.title === "string" ? payload.title : void 0
-          );
-          return { ok: true, value: result };
-        }
-        case "outline/updateVolume": {
-          const patch = payload?.patch ?? {};
-          if (typeof payload?.title === "string") patch.title = payload.title;
-          return {
-            ok: true,
-            value: await updateVolume(projectDir(payload), String(payload?.volumeId ?? ""), patch)
-          };
-        }
-        case "outline/moveVolume":
-          return {
-            ok: true,
-            value: await moveVolume(
-              projectDir(payload),
-              String(payload?.volumeId ?? ""),
-              payload?.direction === "up" ? "up" : "down"
-            )
-          };
-        case "outline/deleteVolume":
-          return { ok: true, value: await deleteVolume(projectDir(payload), String(payload?.volumeId ?? "")) };
-        case "chat/list":
-          return { ok: true, value: { sessions: await listChatSessions(projectDir(payload)) } };
-        case "chat/add":
-          return {
-            ok: true,
-            value: { sessions: await addChatSession(projectDir(payload), String(payload?.sessionId ?? "")) }
-          };
-        case "outline/moveScene":
-          return {
-            ok: true,
-            value: await moveScene(
+  ctx.inject(["connection", "webServer"], (scope) => {
+    scope.connection.rpc.handle(CHANNEL, async (endpoint, payload) => {
+      try {
+        switch (endpoint) {
+          case "project/open":
+            return { ok: true, value: await projectView(projectDir(payload)) };
+          case "project/create": {
+            const dir = projectDir(payload);
+            const title = typeof payload?.title === "string" ? payload.title : void 0;
+            return { ok: true, value: await createProject(dir, title) };
+          }
+          case "project/probe": {
+            const dir = projectDir(payload);
+            const novel = await isNovelProject(dir);
+            if (!novel) return { ok: true, value: { path: dir, novel: false } };
+            const meta = await readMeta(dir);
+            return { ok: true, value: { path: dir, novel: true, title: meta.title } };
+          }
+          case "project/revision":
+            return { ok: true, value: { revision: await projectRevision(projectDir(payload)) } };
+          case "scene/read":
+            return { ok: true, value: await readScene(projectDir(payload), String(payload?.sceneId ?? "")) };
+          case "scene/write": {
+            const result = await writeScene(
               projectDir(payload),
               String(payload?.sceneId ?? ""),
-              payload?.direction === "up" ? "up" : "down"
-            )
-          };
-        case "outline/deleteScene":
-          return { ok: true, value: await deleteScene(projectDir(payload), String(payload?.sceneId ?? "")) };
-        case "anchor/list":
-          return { ok: true, value: { anchors: await listAnchors(projectDir(payload)) } };
-        case "anchor/add": {
-          const dir = projectDir(payload);
-          const sceneId = typeof payload?.sceneId === "string" ? payload.sceneId : "";
-          const text = typeof payload?.text === "string" ? payload.text : "";
-          let coordinates = emptyCoordinates();
-          let status = "ready";
-          let error;
-          try {
-            coordinates = await parseAnchorCoordinates(ctx, text);
-          } catch (cause) {
-            status = "failed";
-            error = cause instanceof Error ? cause.message : String(cause);
+              typeof payload?.text === "string" ? payload.text : "",
+              typeof payload?.baseRevision === "string" ? payload.baseRevision : void 0
+            );
+            return { ok: true, value: result };
           }
-          const result = await addAnchor(dir, {
-            sceneId,
-            text,
-            ...coordinates,
-            status,
-            ...error ? { error } : {}
-          });
-          return { ok: true, value: result };
+          case "outline/updateScene": {
+            const patch = payload?.patch ?? {};
+            return {
+              ok: true,
+              value: await updateScene(projectDir(payload), String(payload?.sceneId ?? ""), patch)
+            };
+          }
+          case "outline/addScene": {
+            const result = await addScene(
+              projectDir(payload),
+              String(payload?.chapterId ?? ""),
+              typeof payload?.title === "string" ? payload.title : void 0
+            );
+            return { ok: true, value: result };
+          }
+          case "outline/addChapter": {
+            const result = await addChapter(
+              projectDir(payload),
+              String(payload?.volumeId ?? ""),
+              typeof payload?.title === "string" ? payload.title : void 0
+            );
+            return { ok: true, value: result };
+          }
+          case "outline/updateChapter": {
+            const patch = payload?.patch ?? {};
+            if (typeof payload?.title === "string") patch.title = payload.title;
+            return {
+              ok: true,
+              value: await updateChapter(projectDir(payload), String(payload?.chapterId ?? ""), patch)
+            };
+          }
+          case "outline/moveChapter":
+            return {
+              ok: true,
+              value: await moveChapter(
+                projectDir(payload),
+                String(payload?.chapterId ?? ""),
+                payload?.direction === "up" ? "up" : "down"
+              )
+            };
+          case "outline/deleteChapter":
+            return { ok: true, value: await deleteChapter(projectDir(payload), String(payload?.chapterId ?? "")) };
+          case "outline/addVolume": {
+            const result = await addVolume(
+              projectDir(payload),
+              typeof payload?.title === "string" ? payload.title : void 0
+            );
+            return { ok: true, value: result };
+          }
+          case "outline/updateVolume": {
+            const patch = payload?.patch ?? {};
+            if (typeof payload?.title === "string") patch.title = payload.title;
+            return {
+              ok: true,
+              value: await updateVolume(projectDir(payload), String(payload?.volumeId ?? ""), patch)
+            };
+          }
+          case "outline/moveVolume":
+            return {
+              ok: true,
+              value: await moveVolume(
+                projectDir(payload),
+                String(payload?.volumeId ?? ""),
+                payload?.direction === "up" ? "up" : "down"
+              )
+            };
+          case "outline/deleteVolume":
+            return { ok: true, value: await deleteVolume(projectDir(payload), String(payload?.volumeId ?? "")) };
+          case "chat/list":
+            return { ok: true, value: { sessions: await listChatSessions(projectDir(payload)) } };
+          case "chat/add":
+            return {
+              ok: true,
+              value: { sessions: await addChatSession(projectDir(payload), String(payload?.sessionId ?? "")) }
+            };
+          case "outline/moveScene":
+            return {
+              ok: true,
+              value: await moveScene(
+                projectDir(payload),
+                String(payload?.sceneId ?? ""),
+                payload?.direction === "up" ? "up" : "down"
+              )
+            };
+          case "outline/deleteScene":
+            return { ok: true, value: await deleteScene(projectDir(payload), String(payload?.sceneId ?? "")) };
+          case "anchor/list":
+            return { ok: true, value: { anchors: await listAnchors(projectDir(payload)) } };
+          case "aiConfig/read": {
+            const dir = projectDir(payload);
+            return { ok: true, value: { config: await readAiConfig(dir), defaults: DEFAULT_AI_CONFIG } };
+          }
+          case "aiConfig/update": {
+            const dir = projectDir(payload);
+            const config = await writeAiConfig(dir, payload?.config);
+            return { ok: true, value: { config, defaults: DEFAULT_AI_CONFIG } };
+          }
+          case "aiConfig/complete": {
+            const dir = projectDir(payload);
+            const field = payload?.field;
+            if (!isAiCompleteField(field)) {
+              throw new NovelError("novel/invalid-input", `field must be one of: ${AI_COMPLETE_FIELDS.join(", ")}`);
+            }
+            const instruction = typeof payload?.instruction === "string" ? payload.instruction.trim() : "";
+            if (instruction === "") {
+              throw new NovelError("novel/invalid-input", "instruction is required");
+            }
+            const text2 = await completeAiPrompt(ctx, dir, field, instruction);
+            return { ok: true, value: { field, text: text2 } };
+          }
+          case "selection/run": {
+            const dir = projectDir(payload);
+            const actionId = typeof payload?.actionId === "string" ? payload.actionId : "";
+            const config = await readAiConfig(dir);
+            const action = config.selection.actions.find((candidate) => candidate.id === actionId);
+            if (!action) throw new NovelError("novel/invalid-input", "unknown selection action");
+            if (!action.enabled) throw new NovelError("novel/invalid-input", "selection action is disabled");
+            const text2 = typeof payload?.text === "string" ? payload.text : "";
+            if (text2.trim() === "") throw new NovelError("novel/invalid-input", "text is required");
+            const before = typeof payload?.before === "string" ? payload.before : "";
+            const after = typeof payload?.after === "string" ? payload.after : "";
+            const result = await runSelectionAction(ctx, dir, action, { text: text2, before, after });
+            return { ok: true, value: { actionId, text: result } };
+          }
+          case "companion/list":
+            return { ok: true, value: { comments: await listCompanionComments(projectDir(payload)) } };
+          case "companion/run": {
+            const dir = projectDir(payload);
+            const sceneId = typeof payload?.sceneId === "string" ? payload.sceneId : "";
+            const actionId = typeof payload?.actionId === "string" ? payload.actionId : "";
+            const paragraph = typeof payload?.paragraph === "string" ? payload.paragraph.trim() : "";
+            if (sceneId === "") throw new NovelError("novel/invalid-input", "sceneId is required");
+            if (paragraph === "") throw new NovelError("novel/invalid-input", "paragraph is required");
+            const config = await readAiConfig(dir);
+            if (!config.companion.enabled) throw new NovelError("novel/invalid-input", "companion mode is disabled");
+            const action = config.companion.actions.find((candidate) => candidate.id === actionId);
+            if (!action) throw new NovelError("novel/invalid-input", "unknown companion action");
+            if (!action.enabled) throw new NovelError("novel/invalid-input", "companion action is disabled");
+            const before = typeof payload?.before === "string" ? payload.before : "";
+            const after = typeof payload?.after === "string" ? payload.after : "";
+            const mode = config.companion.mode;
+            const workContext = mode === "deep" ? await buildCompanionWorkContext(dir, sceneId) : "";
+            const text2 = await runCompanionAction(ctx, dir, action, { paragraph, before, after }, mode, workContext);
+            const result = await addCompanionComment(dir, {
+              sceneId,
+              actionId: action.id,
+              actionLabel: action.label,
+              paragraph,
+              text: text2
+            });
+            return { ok: true, value: { comment: result.comment } };
+          }
+          case "companion/delete": {
+            const id = typeof payload?.id === "string" ? payload.id : "";
+            if (id === "") throw new NovelError("novel/invalid-input", "id is required");
+            const result = await deleteCompanionComment(projectDir(payload), id);
+            return { ok: true, value: result };
+          }
+          case "anchor/add": {
+            const dir = projectDir(payload);
+            const sceneId = typeof payload?.sceneId === "string" ? payload.sceneId : "";
+            const text2 = typeof payload?.text === "string" ? payload.text : "";
+            let coordinates = emptyCoordinates();
+            let status = "ready";
+            let error;
+            try {
+              coordinates = await parseAnchorCoordinates(ctx, dir, text2);
+            } catch (cause) {
+              status = "failed";
+              error = cause instanceof Error ? cause.message : String(cause);
+            }
+            const result = await addAnchor(dir, {
+              sceneId,
+              text: text2,
+              ...coordinates,
+              status,
+              ...error ? { error } : {}
+            });
+            return { ok: true, value: result };
+          }
+          case "anchor/update": {
+            const patch = payload?.patch ?? {};
+            return {
+              ok: true,
+              value: await updateAnchor(projectDir(payload), String(payload?.id ?? ""), patch)
+            };
+          }
+          case "anchor/delete":
+            return { ok: true, value: await deleteAnchor(projectDir(payload), String(payload?.id ?? "")) };
+          case "usage/read":
+            return { ok: true, value: { usage: await readProjectUsage(projectDir(payload)) } };
+          default:
+            return {
+              ok: false,
+              error: { code: "novel/unknown-endpoint", message: `Unknown endpoint "${endpoint}"`, details: {} }
+            };
         }
-        case "anchor/update": {
-          const patch = payload?.patch ?? {};
-          return {
-            ok: true,
-            value: await updateAnchor(projectDir(payload), String(payload?.id ?? ""), patch)
-          };
-        }
-        case "anchor/delete":
-          return { ok: true, value: await deleteAnchor(projectDir(payload), String(payload?.id ?? "")) };
-        default:
-          return {
-            ok: false,
-            error: { code: "novel/unknown-endpoint", message: `Unknown endpoint "${endpoint}"`, details: {} }
-          };
+      } catch (error) {
+        return errorResult(error);
       }
-    } catch (error) {
-      return errorResult(error);
-    }
-  }), "novel-panel: rpc channel");
+    });
+  });
   ctx.tools.register({
     name: "novel_read",
     description: "Read a novel project managed by the Novel Panel: project overview, outline (volumes/chapters/scenes with word counts and status), stats, the story anchor list, or one scene's text with its revision. The project is the session working directory when it contains novel.yml, or pass `path`.",

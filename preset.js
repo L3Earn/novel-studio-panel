@@ -3089,66 +3089,327 @@ var {
   safeDump
 } = yaml;
 
-// src/shared-context.ts
-var NOVEL_FILE = "novel.yml";
-var OUTLINE_FILE = "outline.yml";
+// src/ai-config.ts
+var AI_CONFIG_FILE = ".novel/ai-config.json";
+var SELECTION_ACTION_LIMIT = 12;
+var COMPANION_ACTION_LIMIT = 10;
+var COMPANION_CONFIG_VERSION = 2;
+var AI_CONFIG_LIMITS = {
+  maxTokens: { min: 64, max: 8192, default: 800 },
+  passageLimit: { min: 200, max: 2e4, default: 6e3 },
+  contextMaxLines: { min: 20, max: 400, default: 120 },
+  companionMinChars: { min: 10, max: 2e3, default: 30 },
+  companionMinLines: { min: 1, max: 50, default: 3 },
+  companionDebounceMs: { min: 300, max: 1e4, default: 1200 }
+};
+var DEFAULT_CHAT_SYSTEM_PROMPT = [
+  "You are the writing assistant inside Novel Studio. You help the author plan, draft, and revise a long novel.",
+  "Use novel_read to inspect the project, outline, stats, or a scene, and novel_update to change scenes and chapters.",
+  "These are your only tools. Stay focused on the novel: discuss story, characters, structure, and prose, and make edits through the novel tools when the author asks."
+].join("\n");
+var DEFAULT_ANCHOR_SYSTEM_PROMPT = [
+  "You extract story coordinates from a passage of a novel.",
+  "Respond with ONLY a strict JSON object and no markdown, prose or explanation.",
+  "Use the same language as the passage.",
+  "Keys: summary (one sentence), characters (array of names), location (string),",
+  "storyTime (string), plotFunction (string, e.g. setup, turning point, climax, resolution, transition),",
+  "emotion (string), tags (array of short tags)."
+].join(" ");
+var DEFAULT_ANCHOR_USER_PROMPT = "Extract the story coordinates of this passage:\n\n{{passage}}";
+var DEFAULT_SELECTION_ACTION_PROMPT = "\u8BF7\u5904\u7406\u9009\u4E2D\u7684\u6587\u672C\uFF0C\u53EA\u8F93\u51FA\u5904\u7406\u540E\u7684\u7ED3\u679C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002";
+var DEFAULT_SELECTION_ACTIONS = [
+  {
+    id: "continue",
+    label: "\u8865\u5168",
+    prompt: "\u6839\u636E\u4E0A\u4E0B\u6587\u7EED\u5199\u9009\u4E2D\u7684\u6BB5\u843D\uFF0C\u4FDD\u6301\u4EBA\u7269\u3001\u60C5\u8282\u3001\u8BED\u6C14\u548C\u6587\u98CE\u4E00\u81F4\u3002\u53EA\u8F93\u51FA\u7EED\u5199\u7684\u5185\u5BB9\uFF0C\u4E0D\u8981\u91CD\u590D\u539F\u6587\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "append",
+    enabled: true
+  },
+  {
+    id: "polish",
+    label: "\u6DA6\u8272",
+    prompt: "\u6DA6\u8272\u9009\u4E2D\u7684\u5C0F\u8BF4\u6587\u672C\uFF1A\u4FDD\u7559\u539F\u610F\u3001\u60C5\u8282\u548C\u4EBA\u7269\u5173\u7CFB\uFF0C\u6539\u5584\u7528\u8BCD\u3001\u53E5\u5F0F\u3001\u8282\u594F\u4E0E\u753B\u9762\u611F\uFF0C\u4F7F\u8868\u8FBE\u66F4\u6D41\u7545\u81EA\u7136\u3002\u53EA\u8F93\u51FA\u6DA6\u8272\u540E\u7684\u6587\u672C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "replace",
+    enabled: true
+  },
+  {
+    id: "style",
+    label: "\u6587\u98CE\u4FEE\u6539",
+    prompt: "\u6539\u5199\u9009\u4E2D\u7684\u5C0F\u8BF4\u6587\u672C\uFF0C\u4F7F\u6587\u98CE\u66F4\u51B7\u5CFB\u514B\u5236\u3001\u7B80\u6D01\u6709\u529B\uFF1A\u591A\u7528\u77ED\u53E5\u548C\u5177\u4F53\u52A8\u4F5C\uFF0C\u5C11\u7528\u5F62\u5BB9\u8BCD\u548C\u76F4\u63A5\u6292\u60C5\uFF0C\u4FDD\u7559\u539F\u610F\u4E0E\u4EBA\u7269\u5173\u7CFB\u3002\u53EA\u8F93\u51FA\u6539\u5199\u540E\u7684\u6587\u672C\uFF0C\u4E0D\u8981\u89E3\u91CA\u3002",
+    mode: "replace",
+    enabled: true
+  }
+];
+var DEFAULT_COMPANION_ACTION_PROMPT = "\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u7B80\u77ED\u3001\u5177\u4F53\u7684\u4E92\u52A8\u53CD\u9988\uFF0C\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4E0D\u8981\u89E3\u91CA\u4F60\u7684\u4EFB\u52A1\u3002";
+var COMPANION_ROLE_ACTIONS = [
+  {
+    id: "roast",
+    label: "\u5410\u69FD",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u5634\u6BD2\u4F46\u5584\u610F\u7684\u5410\u69FD\u5F79\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u8FDB\u884C\u8F7B\u677E\u3001\u7280\u5229\u7684\u5410\u69FD\uFF1A\u6307\u51FA\u79BB\u8C31\u3001\u5C34\u5C2C\u3001\u8001\u5957\u6216\u903B\u8F91\u4E0D\u592A\u901A\u987A\u7684\u5730\u65B9\uFF0C\u53EF\u4EE5\u5E7D\u9ED8\u4E00\u70B9\uFF0C\u4F46\u4E0D\u8981\u4EBA\u8EAB\u653B\u51FB\uFF0C\u4E5F\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  {
+    id: "foil",
+    label: "\u6367\u54CF",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u64C5\u957F\u6367\u54CF\u7684\u642D\u6863\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u70ED\u60C5\u3001\u6367\u573A\u7684\u56DE\u5E94\uFF1A\u80AF\u5B9A\u5199\u5F97\u597D\u7684\u5730\u65B9\uFF0C\u987A\u7740\u4F5C\u8005\u7684\u601D\u8DEF\u8865\u5145\u4E00\u4E24\u53E5\u53CD\u5E94\u6216\u8FFD\u95EE\uFF0C\u50CF\u76F8\u58F0\u91CC\u7684\u6367\u54CF\u4E00\u6837\u63A5\u4F4F\u4F5C\u8005\u629B\u51FA\u7684\u6897\uFF0C\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  {
+    id: "jester",
+    label: "\u53E4\u7075\u7CBE\u602A\u7684\u9017\u54CF",
+    prompt: "\u4F60\u662F\u4E00\u4E2A\u53E4\u7075\u7CBE\u602A\u3001\u8111\u6D1E\u5F88\u5927\u7684\u9017\u54CF\u3002\u8BF7\u5BF9\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\u7ED9\u51FA\u6D3B\u6CFC\u6709\u8DA3\u7684\u5373\u5174\u53CD\u5E94\uFF1A\u7528\u5947\u601D\u5999\u60F3\u3001\u4FCF\u76AE\u8BDD\u6216\u51FA\u4EBA\u610F\u6599\u7684\u89D2\u5EA6\u70B9\u8BC4\u60C5\u8282\u548C\u4EBA\u7269\uFF0C\u53EF\u4EE5\u63D0\u51FA\u597D\u73A9\u7684\u5C0F\u70B9\u5B50\uFF0C\u4F46\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4FDD\u6301\u8F7B\u677E\u3002",
+    enabled: true
+  }
+];
+var DEFAULT_COMPANION_ACTIONS = [
+  {
+    id: "comment",
+    label: "\u8BC4\u8BBA",
+    prompt: "\u9605\u8BFB\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\uFF0C\u4EE5\u7F16\u8F91\u548C\u8BFB\u8005\u7684\u89D2\u5EA6\u7ED9\u51FA\u7B80\u77ED\u3001\u5177\u4F53\u7684\u4E92\u52A8\u8BC4\u8BBA\uFF1A\u6307\u51FA\u5199\u5F97\u597D\u7684\u5730\u65B9\u3001\u53EF\u80FD\u7684\u95EE\u9898\uFF08\u903B\u8F91\u3001\u8282\u594F\u3001\u4EBA\u7269\u3001\u7528\u8BCD\u7B49\uFF09\u4EE5\u53CA\u53EF\u9009\u7684\u6539\u8FDB\u5EFA\u8BAE\u3002\u4E0D\u8981\u6539\u5199\u539F\u6587\uFF0C\u4E0D\u8981\u4F7F\u7528 Markdown \u6807\u9898\uFF0C\u63A7\u5236\u5728 3 \u6761\u4EE5\u5185\u3002",
+    enabled: true
+  },
+  {
+    id: "organize",
+    label: "\u6574\u7406",
+    prompt: "\u6574\u7406\u4E0B\u9762\u8FD9\u6BB5\u5C0F\u8BF4\u6587\u672C\uFF1A\u7528\u7B80\u6D01\u7684\u8981\u70B9\u6982\u62EC\u8FD9\u4E00\u6BB5\u53D1\u751F\u4E86\u4EC0\u4E48\uFF08\u4EBA\u7269\u3001\u52A8\u4F5C\u3001\u5173\u952E\u4FE1\u606F\u3001\u60C5\u7EEA\u53D8\u5316\u3001\u4F0F\u7B14\u6216\u4E0E\u4E0A\u4E0B\u6587\u7684\u8854\u63A5\uFF09\uFF0C\u4FBF\u4E8E\u4F5C\u8005\u5FEB\u901F\u56DE\u987E\u3002\u4E0D\u8981\u6539\u5199\u539F\u6587\u3002",
+    enabled: true
+  },
+  ...COMPANION_ROLE_ACTIONS.map((action) => ({ ...action }))
+];
+var DEFAULT_AI_CONFIG = {
+  chat: {
+    systemPrompt: DEFAULT_CHAT_SYSTEM_PROMPT,
+    extraInstructions: "",
+    includeProjectContext: true,
+    contextMaxLines: AI_CONFIG_LIMITS.contextMaxLines.default
+  },
+  anchor: {
+    systemPrompt: DEFAULT_ANCHOR_SYSTEM_PROMPT,
+    userPromptTemplate: DEFAULT_ANCHOR_USER_PROMPT,
+    maxTokens: AI_CONFIG_LIMITS.maxTokens.default,
+    passageLimit: AI_CONFIG_LIMITS.passageLimit.default,
+    provider: "",
+    model: ""
+  },
+  selection: {
+    showQuote: true,
+    showAnchor: true,
+    actions: DEFAULT_SELECTION_ACTIONS.map((action) => ({ ...action }))
+  },
+  companion: {
+    enabled: true,
+    mode: "brief",
+    version: COMPANION_CONFIG_VERSION,
+    minChars: AI_CONFIG_LIMITS.companionMinChars.default,
+    minLines: AI_CONFIG_LIMITS.companionMinLines.default,
+    debounceMs: AI_CONFIG_LIMITS.companionDebounceMs.default,
+    actions: DEFAULT_COMPANION_ACTIONS.map((action) => ({ ...action }))
+  }
+};
 function asRecord(value) {
   return typeof value === "object" && value !== null ? value : {};
 }
 function text(value) {
+  return typeof value === "string" ? value : void 0;
+}
+function promptOr(value, fallback) {
+  const candidate = text(value);
+  return candidate !== void 0 && candidate.trim() !== "" ? candidate : fallback;
+}
+function clampInt(value, fallback, min, max) {
+  const number = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  if (!Number.isFinite(number)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(number)));
+}
+function normalizeAiConfig(raw, base = DEFAULT_AI_CONFIG) {
+  const record = asRecord(raw);
+  const chat = asRecord(record.chat);
+  const anchor = asRecord(record.anchor);
+  const selection = asRecord(record.selection);
+  const companion = asRecord(record.companion);
+  const rawActions = Array.isArray(selection.actions) ? selection.actions : base.selection.actions;
+  const seen = /* @__PURE__ */ new Set();
+  const actions = rawActions.slice(0, SELECTION_ACTION_LIMIT).map((item, index) => normalizeSelectionAction(item, index, seen));
+  const companionVersion = typeof companion.version === "number" ? companion.version : 1;
+  let rawCompanionActions = Array.isArray(companion.actions) ? companion.actions : base.companion.actions;
+  if (Array.isArray(companion.actions) && companionVersion < COMPANION_CONFIG_VERSION) {
+    const existingIds = new Set(
+      rawCompanionActions.map((item) => text(asRecord(item).id)).filter((id) => typeof id === "string" && id !== "")
+    );
+    for (const role of COMPANION_ROLE_ACTIONS) {
+      if (!existingIds.has(role.id)) rawCompanionActions = [...rawCompanionActions, { ...role }];
+    }
+  }
+  const companionSeen = /* @__PURE__ */ new Set();
+  const companionActions = rawCompanionActions.slice(0, COMPANION_ACTION_LIMIT).map((item, index) => normalizeCompanionAction(item, index, companionSeen));
+  return {
+    chat: {
+      systemPrompt: promptOr(chat.systemPrompt, base.chat.systemPrompt),
+      extraInstructions: text(chat.extraInstructions) ?? base.chat.extraInstructions,
+      includeProjectContext: typeof chat.includeProjectContext === "boolean" ? chat.includeProjectContext : base.chat.includeProjectContext,
+      contextMaxLines: clampInt(
+        chat.contextMaxLines,
+        base.chat.contextMaxLines,
+        AI_CONFIG_LIMITS.contextMaxLines.min,
+        AI_CONFIG_LIMITS.contextMaxLines.max
+      )
+    },
+    anchor: {
+      systemPrompt: promptOr(anchor.systemPrompt, base.anchor.systemPrompt),
+      userPromptTemplate: promptOr(anchor.userPromptTemplate, base.anchor.userPromptTemplate),
+      maxTokens: clampInt(anchor.maxTokens, base.anchor.maxTokens, AI_CONFIG_LIMITS.maxTokens.min, AI_CONFIG_LIMITS.maxTokens.max),
+      passageLimit: clampInt(anchor.passageLimit, base.anchor.passageLimit, AI_CONFIG_LIMITS.passageLimit.min, AI_CONFIG_LIMITS.passageLimit.max),
+      provider: text(anchor.provider)?.trim() ?? base.anchor.provider,
+      model: text(anchor.model)?.trim() ?? base.anchor.model
+    },
+    selection: {
+      showQuote: typeof selection.showQuote === "boolean" ? selection.showQuote : base.selection.showQuote,
+      showAnchor: typeof selection.showAnchor === "boolean" ? selection.showAnchor : base.selection.showAnchor,
+      actions
+    },
+    companion: {
+      enabled: typeof companion.enabled === "boolean" ? companion.enabled : base.companion.enabled,
+      mode: companion.mode === "deep" ? "deep" : companion.mode === "brief" ? "brief" : base.companion.mode,
+      version: COMPANION_CONFIG_VERSION,
+      minChars: clampInt(companion.minChars, base.companion.minChars, AI_CONFIG_LIMITS.companionMinChars.min, AI_CONFIG_LIMITS.companionMinChars.max),
+      minLines: clampInt(companion.minLines, base.companion.minLines, AI_CONFIG_LIMITS.companionMinLines.min, AI_CONFIG_LIMITS.companionMinLines.max),
+      debounceMs: clampInt(companion.debounceMs, base.companion.debounceMs, AI_CONFIG_LIMITS.companionDebounceMs.min, AI_CONFIG_LIMITS.companionDebounceMs.max),
+      actions: companionActions
+    }
+  };
+}
+function normalizeSelectionAction(raw, index, seen) {
+  const record = asRecord(raw);
+  const rawId = text(record.id)?.trim() ?? "";
+  const baseAction = DEFAULT_SELECTION_ACTIONS.find((action) => action.id === rawId) ?? null;
+  let id = rawId;
+  if (id === "" || seen.has(id)) id = `action-${index + 1}`;
+  while (seen.has(id)) id = `${id}-${index + 1}`;
+  seen.add(id);
+  const label = text(record.label)?.trim();
+  const prompt = text(record.prompt);
+  const mode = record.mode === "append" || record.mode === "replace" ? record.mode : baseAction?.mode ?? "replace";
+  return {
+    id: id.slice(0, 60),
+    label: (label !== void 0 && label !== "" ? label : baseAction?.label ?? "AI \u52A8\u4F5C").slice(0, 40),
+    prompt: prompt !== void 0 && prompt.trim() !== "" ? prompt.slice(0, 4e3) : baseAction?.prompt ?? DEFAULT_SELECTION_ACTION_PROMPT,
+    mode,
+    enabled: typeof record.enabled === "boolean" ? record.enabled : baseAction?.enabled ?? true
+  };
+}
+function normalizeCompanionAction(raw, index, seen) {
+  const record = asRecord(raw);
+  const rawId = text(record.id)?.trim() ?? "";
+  const baseAction = DEFAULT_COMPANION_ACTIONS.find((action) => action.id === rawId) ?? null;
+  let id = rawId;
+  if (id === "" || seen.has(id)) id = `companion-${index + 1}`;
+  while (seen.has(id)) id = `${id}-${index + 1}`;
+  seen.add(id);
+  const label = text(record.label)?.trim();
+  const prompt = text(record.prompt);
+  return {
+    id: id.slice(0, 60),
+    label: (label !== void 0 && label !== "" ? label : baseAction?.label ?? "AI \u8BC4\u8BBA").slice(0, 40),
+    prompt: prompt !== void 0 && prompt.trim() !== "" ? prompt.slice(0, 4e3) : baseAction?.prompt ?? DEFAULT_COMPANION_ACTION_PROMPT,
+    enabled: typeof record.enabled === "boolean" ? record.enabled : baseAction?.enabled ?? true
+  };
+}
+
+// src/shared-context.ts
+var NOVEL_FILE = "novel.yml";
+var OUTLINE_FILE = "outline.yml";
+function asRecord2(value) {
+  return typeof value === "object" && value !== null ? value : {};
+}
+function text2(value) {
   return typeof value === "string" ? value : "";
 }
-function projectContextSync(cwd) {
+function projectContextSync(cwd, maxLines = 120) {
   if (cwd === void 0 || cwd === "") return "";
   try {
-    const meta = asRecord(yaml.load(readFileSync(path.join(cwd, NOVEL_FILE), "utf8")));
-    const outline = asRecord(yaml.load(readFileSync(path.join(cwd, OUTLINE_FILE), "utf8")));
+    const meta = asRecord2(yaml.load(readFileSync(path.join(cwd, NOVEL_FILE), "utf8")));
+    const outline = asRecord2(yaml.load(readFileSync(path.join(cwd, OUTLINE_FILE), "utf8")));
     const volumes = Array.isArray(outline.volumes) ? outline.volumes : [];
     const lines = [];
-    lines.push(`Novel project: ${text(meta.title) || path.basename(cwd)}`);
-    if (text(meta.author)) lines.push(`Author: ${text(meta.author)}`);
+    lines.push(`Novel project: ${text2(meta.title) || path.basename(cwd)}`);
+    if (text2(meta.author)) lines.push(`Author: ${text2(meta.author)}`);
     lines.push("Structure (volumes > chapters > scenes):");
     let sceneCount = 0;
     for (const rawVolume of volumes) {
-      const volume = asRecord(rawVolume);
+      const volume = asRecord2(rawVolume);
       const chapters = Array.isArray(volume.chapters) ? volume.chapters : [];
-      lines.push(`- ${text(volume.title) || "Untitled volume"}`);
+      lines.push(`- ${text2(volume.title) || "Untitled volume"}`);
       for (const rawChapter of chapters) {
-        const chapter = asRecord(rawChapter);
+        const chapter = asRecord2(rawChapter);
         const scenes = Array.isArray(chapter.scenes) ? chapter.scenes : [];
-        const summary = text(chapter.summary);
-        lines.push(`  - ${text(chapter.title) || "Untitled chapter"}${summary ? ` \u2014 ${summary}` : ""}`);
+        const summary = text2(chapter.summary);
+        lines.push(`  - ${text2(chapter.title) || "Untitled chapter"}${summary ? ` \u2014 ${summary}` : ""}`);
         for (const rawScene of scenes) {
-          const scene = asRecord(rawScene);
+          const scene = asRecord2(rawScene);
           sceneCount += 1;
-          const status = text(scene.status);
-          const pov = text(scene.pov);
-          const sceneSummary = text(scene.summary);
+          const status = text2(scene.status);
+          const pov = text2(scene.pov);
+          const sceneSummary = text2(scene.summary);
           const detail = [status, pov, sceneSummary].filter(Boolean).join("; ");
-          lines.push(`    - ${text(scene.title) || "Untitled scene"}${detail ? ` (${detail})` : ""}`);
+          lines.push(`    - ${text2(scene.title) || "Untitled scene"}${detail ? ` (${detail})` : ""}`);
         }
       }
     }
     lines.push(`Total scenes: ${sceneCount}`);
     lines.push("Use novel_read to inspect a scene or the full outline, and novel_update to change the manuscript.");
-    return lines.slice(0, 120).join("\n");
+    return lines.slice(0, Math.max(1, maxLines)).join("\n");
   } catch {
     return "";
+  }
+}
+function aiConfigSync(cwd) {
+  if (cwd === void 0 || cwd === "") return normalizeAiConfig(void 0);
+  try {
+    const raw = JSON.parse(readFileSync(path.join(cwd, AI_CONFIG_FILE), "utf8"));
+    return normalizeAiConfig(raw);
+  } catch {
+    return normalizeAiConfig(void 0);
   }
 }
 
 // src/preset.ts
 var name = "novel-panel-preset";
-var inject = ["tools", "systemPrompt", "workingDirectory"];
+var inject = ["tools", "systemPrompt"];
 var CONTEXT = "novel-studio:project";
+var PERSONA_SECTION = "deployment:persona-prefix";
 function apply(ctx) {
   ctx.tools.restrict({ allow: ["novel_read", "novel_update"] });
+  ctx.systemPrompt.suppressRuntimeContext();
+  ctx.systemPrompt.section({
+    name: PERSONA_SECTION,
+    order: ctx.systemPrompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"),
+    interpolate: false,
+    text: ({ agent }) => {
+      if (agent === void 0) return "";
+      const workingDirectory = ctx.get("workingDirectory");
+      const cwd = workingDirectory === void 0 ? void 0 : workingDirectory.get(agent.session);
+      const config = aiConfigSync(cwd);
+      const parts = [config.chat.systemPrompt.trim()];
+      if (config.chat.extraInstructions.trim() !== "") parts.push(config.chat.extraInstructions.trim());
+      return parts.filter(Boolean).join("\n\n");
+    }
+  });
   ctx.systemPrompt.context({
     name: CONTEXT,
     order: ctx.systemPrompt.getContextOrder("WORKING_DIRECTORY"),
-    required: false,
+    // Required so the context survives suppressRuntimeContext() (the preset
+    // keeps runtime-context snapshots off); an empty text contributes nothing.
+    required: true,
     interpolate: false,
-    text: ({ agent }) => agent === void 0 ? "" : projectContextSync(ctx.workingDirectory.get(agent.session))
+    text: ({ agent }) => {
+      if (agent === void 0) return "";
+      const workingDirectory = ctx.get("workingDirectory");
+      if (workingDirectory === void 0) return "";
+      const cwd = workingDirectory.get(agent.session);
+      const config = aiConfigSync(cwd);
+      if (!config.chat.includeProjectContext) return "";
+      return projectContextSync(cwd, config.chat.contextMaxLines);
+    }
   });
 }
 export {

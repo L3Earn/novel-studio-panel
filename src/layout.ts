@@ -64,7 +64,7 @@ export function defaultLayout(): LayoutState {
   return { root, activePanelId: 'p-editor' }
 }
 
-export type LayoutPreset = 'default' | 'focus' | 'outline' | 'writeChat'
+export type LayoutPreset = 'default' | 'focus' | 'outline' | 'writeChat' | 'companion'
 
 /** One-click panel combinations for common writing modes. */
 export function presetLayout(kind: LayoutPreset): LayoutState {
@@ -78,6 +78,30 @@ export function presetLayout(kind: LayoutPreset): LayoutState {
     const editor = panelNode(newId('panel'), 'editor')
     return {
       root: { type: 'split', id: newId('split'), dir: 'row', ratio: 0.25, children: [outline, editor] },
+      activePanelId: editor.panel.id,
+    }
+  }
+  if (kind === 'companion') {
+    const outline = panelNode(newId('panel'), 'outline')
+    const editor = panelNode(newId('panel'), 'editor')
+    const companion = panelNode(newId('panel'), 'companion')
+    return {
+      root: {
+        type: 'split',
+        id: newId('split'),
+        dir: 'row',
+        ratio: 0.2,
+        children: [
+          outline,
+          {
+            type: 'split',
+            id: newId('split'),
+            dir: 'row',
+            ratio: 0.62,
+            children: [editor, companion],
+          },
+        ],
+      },
       activePanelId: editor.panel.id,
     }
   }

@@ -6,6 +6,7 @@ import {
   findPanel,
   listPanels,
   movePanel,
+  presetLayout,
   removePanel,
   setRatio,
   splitPanel,
@@ -50,4 +51,10 @@ test('validateLayout rejects malformed layouts', () => {
   const good = validateLayout({ root: { type: 'panel', panel: { id: 'a', kind: 'editor', params: {} } }, activePanelId: 'missing' })
   assert.ok(good)
   assert.equal(good.activePanelId, 'a')
+})
+
+test('companion preset adds the live notes panel next to the editor', () => {
+  const layout = presetLayout('companion')
+  assert.deepEqual(listPanels(layout.root).map(panel => panel.kind), ['outline', 'editor', 'companion'])
+  assert.ok(layout.activePanelId)
 })

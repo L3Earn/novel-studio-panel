@@ -13,11 +13,30 @@ import {
   type SplitNode,
 } from './layout.ts'
 import {
+  buildBinderRows,
+  collapsibleBinderIds,
+  isBinderFiltering,
+  type BinderFilter,
+  type BinderKind,
+  type BinderRow,
+} from './binder.ts'
+import { AI_CONFIG_LIMITS, DEFAULT_AI_CONFIG, normalizeAiConfig, type AiConfig, type CompanionAction, type CompanionMode, type SelectionAction } from './ai-config.ts'
+import {
   createStudioStore,
   flatScenes,
   type StudioActions,
   type StudioState,
 } from './store.ts'
+import {
+  addChatUsage,
+  addTokenUsage,
+  cacheHitPercent,
+  emptyTokenUsageTotals,
+  formatExactCount,
+  formatTokenCount,
+  usagePromptTokens,
+  usageTotalTokens,
+} from './usage.ts'
 
 const PANEL_ID = 'novel'
 const NS = 'novelPanel'
@@ -125,6 +144,22 @@ const zh = {
   chatRegisterFailed: '登记小说对话失败：{error}',
   editDetails: '编辑信息',
   wordsUnit: '字',
+  selectedWords: '已选',
+  typingSpeed: '输入速度',
+  wordsPerMinute: '字/分',
+  bodyWords: '正文',
+  typingSpeedHint: '最近 60 秒的输入速度（字/分钟）',
+  tokenUsageTotal: '总计',
+  tokenUnit: 'tokens',
+  tokenUsageCache: '缓存率',
+  tokenUsageHint: '本项目累计 AI 用量（对话助手 + 写作助手：伴写、AI 补全、选中动作、锚点解析）。',
+  tokenUsageDetailTotal: '总 token',
+  tokenUsageDetailInput: '未缓存输入',
+  tokenUsageDetailCacheRead: '缓存读取',
+  tokenUsageDetailCacheWrite: '缓存写入',
+  tokenUsageDetailOutput: '输出',
+  tokenUsageDetailChat: '对话助手',
+  tokenUsageDetailWorkbench: '写作助手',
   addVolume: '新建卷',
   volumeTitle: '卷标题',
   chapters: '章节',
@@ -151,6 +186,8 @@ const zh = {
   wordDistribution: '字数分布',
   collapse: '折叠',
   expand: '展开',
+  expandAll: '全部展开',
+  collapseAll: '全部折叠',
   selectionQuote: '引用到对话',
   selectionAddAnchor: '添加锚点',
   anchorBusy: '解析中…',
@@ -174,6 +211,96 @@ const zh = {
   anchorStatusFailed: '失败',
   deleteAnchorTitle: '删除锚点',
   deleteAnchorBody: '将删除该锚点，无法恢复。',
+  settings: 'AI 配置',
+  settingsCenter: 'AI 配置中心',
+  settingsIntro: '配置当前项目的 AI 提示词与参数，保存到项目目录的 .novel/ai-config.json。',
+  settingsLoading: '正在读取设置…',
+  settingsChatSection: '写作助手（对话）',
+  settingsChatHint: 'novel-studio 专属对话的系统提示词；修改后从下一条消息起生效。对话模型由会话中的模型选择器控制。',
+  aiChatPrompt: '系统提示词',
+  aiChatExtra: '附加指令 / 写作风格（可选）',
+  aiIncludeContext: '注入项目结构上下文',
+  aiContextMaxLines: '项目上下文最大行数',
+  settingsAnchorSection: 'AI 锚点解析',
+  settingsAnchorHint: '在写作面板选中文字后点「添加锚点」时使用。',
+  aiAnchorPrompt: '系统提示词',
+  aiAnchorUserPrompt: '用户提示词模板',
+  aiAnchorUserPromptHint: '用 {{passage}} 表示选中的原文；省略时原文会追加在末尾。',
+  aiAnchorMaxTokens: '最大输出 tokens',
+  aiAnchorPassageLimit: '原文最大字符数',
+  aiAnchorProvider: '模型提供方覆盖（可选）',
+  aiAnchorModel: '模型覆盖（可选）',
+  aiAnchorModelHint: '留空使用宿主默认模型；两项都填写时生效。',
+  resetDefaults: '恢复默认',
+  aiSettingsSaved: 'AI 设置已保存。',
+  aiSettingsLoadFailed: '无法读取 AI 设置。',
+  aiSettingsSaveFailed: '无法保存 AI 设置。',
+  loadAiConfigFailed: '读取 AI 设置失败：{error}',
+  saveAiConfigFailed: '保存 AI 设置失败：{error}',
+  aiComplete: 'AI 补全',
+  aiCompleting: 'AI 补全中…',
+  aiCompleteUndo: '撤销补全',
+  aiCompleteHint: '先写一句笼统的想法，再点「AI 补全」扩写成完整提示词。',
+  aiCompleteEmpty: '请先写一句笼统的指令，再点「AI 补全」。',
+  aiCompleteFailed: 'AI 补全失败，请检查模型配置后重试。',
+  completeAiPromptFailed: 'AI 补全失败：{error}',
+  settingsSelectionSection: '写作面板 · 选中菜单',
+  settingsSelectionHint: '选择文字后出现的浮动菜单。可启用/停用内置动作，并添加自定义 AI 动作（补全、润色、文风修改等）。',
+  selectionShowQuote: '显示「引用到对话」',
+  selectionShowAnchor: '显示「添加锚点」',
+  selectionActionName: '按钮名称',
+  selectionActionPrompt: 'AI 指令 / 提示词',
+  selectionActionPromptPlaceholder: '描述要如何改写选中的文本…',
+  selectionActionMode: '结果应用方式',
+  selectionModeReplace: '替换选中文本',
+  selectionModeAppend: '追加到选中文本后',
+  selectionActionEnabled: '在选中菜单中显示',
+  selectionActionAdd: '添加 AI 动作',
+  selectionActionDelete: '删除动作',
+  selectionActionMoveUp: '上移',
+  selectionActionMoveDown: '下移',
+  selectionActionDefaultName: '新动作',
+  selectionActionDefaultPrompt: '请处理选中的文本，只输出处理后的结果，不要解释。',
+  selectionActionEmpty: '还没有自定义 AI 动作。',
+  selectionBusy: 'AI 处理中…',
+  selectionRunFailed: 'AI 处理失败：{error}',
+  selectionStale: '选区已变化，请重新选择文本后再试。',
+  companion: '实时评论',
+  layoutCompanion: '实时伴写模式',
+  companionMode: '实时伴写',
+  companionConfig: '实时伴写设置',
+  settingsCompanionSection: '实时评论（伴写模式）',
+  settingsTabChat: '对话助手',
+  settingsTabSelection: '选中菜单',
+  settingsTabCompanion: '实时伴写',
+  settingsTabAnchor: '锚点解析',
+  settingsCompanionHint: '写作时，段落完成后在侧边栏异步生成互动评论或整理，不抢焦点、不打断写作；仅在「实时评论」面板打开时运行。',
+  companionEnabled: '启用实时评论',
+  companionMinChars: '触发最少字数',
+  companionMinLines: '触发最少行数（约 40 字/行估算）',
+  companionDebounceMs: '停顿触发时间（毫秒）',
+  companionActionName: '标签名称',
+  companionActionPrompt: 'AI 指令 / 提示词',
+  companionActionPromptPlaceholder: '描述要对段落给出什么反馈…',
+  companionActionEnabled: '启用此评论动作',
+  companionActionAdd: '添加评论动作',
+  companionActionDefaultName: '新评论',
+  companionActionDefaultPrompt: '请对下面这段小说文本给出简短、具体的互动反馈，不要改写原文。',
+  companionActionEmpty: '还没有评论动作。',
+  companionPanelEmpty: '写下一段较长的段落后，AI 会在这里给出评论或整理，不会打断写作。',
+  companionPanelDisabled: '实时评论已在「AI 配置」中关闭。',
+  companionPanelNoActions: '没有启用的评论动作，请在「AI 配置」中添加。',
+  companionPanelThreshold: '触发：≥{chars} 字 或 ≥{lines} 行 · 停顿 {ms} 毫秒',
+  companionPanelListening: '监听中',
+  companionPanelPaused: '已关闭',
+  companionPanelBusy: '正在分析新段落…',
+  companionPanelDelete: '删除评论',
+  companionRunFailed: '实时评论生成失败：{error}',
+  deleteCompanionFailed: '删除评论失败：{error}',
+  companionDepth: '分析模式',
+  companionModeBrief: '精简模式',
+  companionModeDeep: '深度模式',
+  companionDepthHint: '精简模式只针对当前段落做简短、浅层的互动；深度模式会结合作品大纲、场景摘要与故事锚点做更深入的思考、联系与复盘。',
 }
 
 const en = {
@@ -279,6 +406,22 @@ const en = {
   chatRegisterFailed: 'Could not register the novel chat: {error}',
   editDetails: 'Edit details',
   wordsUnit: 'words',
+  selectedWords: 'Selected',
+  typingSpeed: 'Typing',
+  wordsPerMinute: 'words/min',
+  bodyWords: 'Body',
+  typingSpeedHint: 'Typing speed over the last 60 seconds (words per minute)',
+  tokenUsageTotal: 'Total',
+  tokenUnit: 'tokens',
+  tokenUsageCache: 'Cache',
+  tokenUsageHint: 'Cumulative AI usage for this project (chat assistant + writing assistant: live notes, AI completion, selection actions, anchor parsing).',
+  tokenUsageDetailTotal: 'Total tokens',
+  tokenUsageDetailInput: 'Uncached input',
+  tokenUsageDetailCacheRead: 'Cache read',
+  tokenUsageDetailCacheWrite: 'Cache write',
+  tokenUsageDetailOutput: 'Output',
+  tokenUsageDetailChat: 'Chat assistant',
+  tokenUsageDetailWorkbench: 'Writing assistant',
   addVolume: 'New volume',
   volumeTitle: 'Volume title',
   chapters: 'chapters',
@@ -305,6 +448,8 @@ const en = {
   wordDistribution: 'Word distribution',
   collapse: 'Collapse',
   expand: 'Expand',
+  expandAll: 'Expand all',
+  collapseAll: 'Collapse all',
   selectionQuote: 'Quote to chat',
   selectionAddAnchor: 'Add anchor',
   anchorBusy: 'Parsing…',
@@ -328,9 +473,99 @@ const en = {
   anchorStatusFailed: 'Failed',
   deleteAnchorTitle: 'Delete anchor',
   deleteAnchorBody: 'This will delete the anchor. This cannot be undone.',
+  settings: 'AI config',
+  settingsCenter: 'AI configuration',
+  settingsIntro: 'Configure AI prompts and parameters for this project. Saved to .novel/ai-config.json in the project directory.',
+  settingsLoading: 'Loading settings…',
+  settingsChatSection: 'Writing assistant (chat)',
+  settingsChatHint: 'System prompt for the novel-studio chat preset. Changes apply from the next message; the chat model is chosen by the session model picker.',
+  aiChatPrompt: 'System prompt',
+  aiChatExtra: 'Extra instructions / writing style (optional)',
+  aiIncludeContext: 'Inject project structure context',
+  aiContextMaxLines: 'Max project context lines',
+  settingsAnchorSection: 'AI anchor parsing',
+  settingsAnchorHint: 'Used when "Add anchor" is chosen for selected text in the Writing panel.',
+  aiAnchorPrompt: 'System prompt',
+  aiAnchorUserPrompt: 'User prompt template',
+  aiAnchorUserPromptHint: 'Use {{passage}} for the selected passage; when omitted the passage is appended at the end.',
+  aiAnchorMaxTokens: 'Max output tokens',
+  aiAnchorPassageLimit: 'Max passage characters',
+  aiAnchorProvider: 'Model provider override (optional)',
+  aiAnchorModel: 'Model override (optional)',
+  aiAnchorModelHint: 'Leave empty to use the Host default model; both fields must be filled to take effect.',
+  resetDefaults: 'Restore defaults',
+  aiSettingsSaved: 'AI settings saved.',
+  aiSettingsLoadFailed: 'Could not load AI settings.',
+  aiSettingsSaveFailed: 'Could not save AI settings.',
+  loadAiConfigFailed: 'Could not load AI settings: {error}',
+  saveAiConfigFailed: 'Could not save AI settings: {error}',
+  aiComplete: 'AI complete',
+  aiCompleting: 'Completing…',
+  aiCompleteUndo: 'Undo completion',
+  aiCompleteHint: 'Write a rough idea first, then choose "AI complete" to expand it into a full prompt.',
+  aiCompleteEmpty: 'Write a rough instruction first, then choose "AI complete".',
+  aiCompleteFailed: 'AI completion failed. Check the model configuration and try again.',
+  completeAiPromptFailed: 'AI completion failed: {error}',
+  settingsSelectionSection: 'Writing panel · selection menu',
+  settingsSelectionHint: 'Floating menu shown after selecting text. Toggle the built-in actions and add custom AI actions (continue, polish, style rewrite, …).',
+  selectionShowQuote: 'Show "Quote to chat"',
+  selectionShowAnchor: 'Show "Add anchor"',
+  selectionActionName: 'Button label',
+  selectionActionPrompt: 'AI instruction / prompt',
+  selectionActionPromptPlaceholder: 'Describe how to transform the selected text…',
+  selectionActionMode: 'Apply result',
+  selectionModeReplace: 'Replace selection',
+  selectionModeAppend: 'Append after selection',
+  selectionActionEnabled: 'Show in selection menu',
+  selectionActionAdd: 'Add AI action',
+  selectionActionDelete: 'Delete action',
+  selectionActionMoveUp: 'Move up',
+  selectionActionMoveDown: 'Move down',
+  selectionActionDefaultName: 'New action',
+  selectionActionDefaultPrompt: 'Process the selected text and output only the result, without explanations.',
+  selectionActionEmpty: 'No custom AI actions yet.',
+  selectionBusy: 'Working…',
+  selectionRunFailed: 'AI action failed: {error}',
+  selectionStale: 'The selection changed. Select the text again and retry.',
+  companion: 'Live notes',
+  layoutCompanion: 'Live notes mode',
+  companionMode: 'Live notes',
+  companionConfig: 'Live notes settings',
+  settingsCompanionSection: 'Live comments (companion mode)',
+  settingsTabChat: 'Assistant',
+  settingsTabSelection: 'Selection menu',
+  settingsTabCompanion: 'Live notes',
+  settingsTabAnchor: 'Anchors',
+  settingsCompanionHint: 'While writing, completed paragraphs are analyzed asynchronously in the sidebar as comments or summaries, without stealing focus or interrupting writing. Runs only while the Live notes panel is open.',
+  companionEnabled: 'Enable live comments',
+  companionMinChars: 'Minimum characters to trigger',
+  companionMinLines: 'Minimum lines to trigger (about 40 chars per line)',
+  companionDebounceMs: 'Pause before trigger (ms)',
+  companionActionName: 'Label',
+  companionActionPrompt: 'AI instruction / prompt',
+  companionActionPromptPlaceholder: 'Describe what feedback the model should give on a paragraph…',
+  companionActionEnabled: 'Enable this comment action',
+  companionActionAdd: 'Add comment action',
+  companionActionDefaultName: 'New comment',
+  companionActionDefaultPrompt: 'Give brief, concrete feedback on the following passage. Do not rewrite it.',
+  companionActionEmpty: 'No comment actions yet.',
+  companionPanelEmpty: 'After you write a longer paragraph, AI comments or summaries appear here without interrupting your writing.',
+  companionPanelDisabled: 'Live comments are disabled in AI config.',
+  companionPanelNoActions: 'No comment actions are enabled. Add one in AI config.',
+  companionPanelThreshold: 'Trigger: ≥{chars} chars or ≥{lines} lines · pause {ms} ms',
+  companionPanelListening: 'Listening',
+  companionPanelPaused: 'Off',
+  companionPanelBusy: 'Analyzing new paragraph…',
+  companionPanelDelete: 'Delete comment',
+  companionRunFailed: 'Could not generate live comment: {error}',
+  deleteCompanionFailed: 'Could not delete the comment: {error}',
+  companionDepth: 'Analysis mode',
+  companionModeBrief: 'Brief mode',
+  companionModeDeep: 'Deep mode',
+  companionDepthHint: 'Brief mode gives a quick, light reaction to the paragraph only. Deep mode also uses the work outline, scene summaries and story anchors for deeper reflection, connections and review.',
 }
 
-const BUILTIN_KINDS = ['editor', 'outline', 'chat', 'anchors'] as const
+const BUILTIN_KINDS = ['editor', 'outline', 'chat', 'anchors', 'companion'] as const
 
 function useStudio(api: StudioActions): StudioState {
   return useSyncExternalStore(api.subscribe, api.getState, api.getState)
@@ -342,6 +577,17 @@ function countWords(text: string): number {
     .replace(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu, ' ')
     .match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g)?.length ?? 0
   return cjk + latin
+}
+
+const TYPING_WINDOW_MS = 60000
+
+/** Characters per minute over the recent typing samples (60s sliding window). */
+function computeTypingSpeed(samples: Array<{ at: number; chars: number }>, now: number): number {
+  if (samples.length === 0) return 0
+  const total = samples.reduce((sum, sample) => sum + sample.chars, 0)
+  const first = samples[0]!.at
+  const span = Math.max(1000, Math.min(TYPING_WINDOW_MS, now - first + 1000))
+  return Math.round((total * 60000) / span)
 }
 
 function statusLabel(t: (key: string) => string, status?: string): string {
@@ -369,6 +615,12 @@ function Icon({ name, size = 14 }: { name: string; size?: number }) {
     reset: <path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5" />,
     book: <><path d="M4 5.5c2.5-1 5.2-1 8 0v13c-2.8-1-5.5-1-8 0z" /><path d="M20 5.5c-2.5-1-5.2-1-8 0v13c2.8-1 5.5-1 8 0z" /></>,
     chevron: <path d="M9 6l6 6-6 6" />,
+    folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
+    file: <><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></>,
+    chevronsDown: <path d="M6 8l6 6 6-6M6 14l6 6 6-6" />,
+    chevronsUp: <path d="M6 16l6-6 6 6M6 10l6-6 6 6" />,
+    settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z" /></>,
+    sparkles: <><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" /><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" /></>,
   }
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -378,7 +630,7 @@ function Icon({ name, size = 14 }: { name: string; size?: number }) {
 }
 
 /** Modal dialog used by project actions and confirmations. */
-function Dialog({ title, children, onClose, footer, t }: any) {
+function Dialog({ title, children, onClose, footer, t, wide, tabs }: any) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -395,11 +647,12 @@ function Dialog({ title, children, onClose, footer, t }: any) {
       className="np-modal-mask"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}
     >
-      <div className="np-modal" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`np-modal ${wide ? 'is-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="np-modal-head">
           <h2>{title}</h2>
           <button type="button" className="np-icon-btn" aria-label={t('close')} onClick={onClose}><Icon name="close" /></button>
         </div>
+        {tabs ? <div className="np-modal-tabs">{tabs}</div> : null}
         <div className="np-modal-body">{children}</div>
         {footer ? <div className="np-modal-foot">{footer}</div> : null}
       </div>
@@ -408,7 +661,7 @@ function Dialog({ title, children, onClose, footer, t }: any) {
 }
 
 /** Editor panel: follows the active scene, autosaves, detects external changes. */
-function EditorPanel({ studio, t, quoteToChat }: any) {
+function EditorPanel({ studio, t, quoteToChat, useSessions }: any) {
   const state = useStudio(studio)
   const project = state.project
   const sceneId = state.activeSceneId
@@ -423,8 +676,27 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
     return null
   }, [project, sceneId])
   const draft = sceneId ? state.drafts[sceneId] : undefined
+  const sessionsSnapshot = typeof useSessions === 'function' ? useSessions((snapshot: any) => snapshot) : null
+  const chatUsage = useMemo(() => {
+    let totals = emptyTokenUsageTotals()
+    if (!sessionsSnapshot) return totals
+    for (const id of state.chatSessionIds) {
+      const projection = sessionsSnapshot.projectionsBySession?.[id]?.values?.tokenUsage
+        ?? sessionsSnapshot.byId?.[id]?.projectionValues?.tokenUsage
+      totals = addChatUsage(totals, projection)
+    }
+    return totals
+  }, [sessionsSnapshot, state.chatSessionIds])
+  const tokenUsage = useMemo(
+    () => addTokenUsage(chatUsage, state.usage?.totals ?? emptyTokenUsageTotals()),
+    [chatUsage, state.usage],
+  )
   const [title, setTitle] = useState(scene?.title ?? '')
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null)
+  const [runningAction, setRunningAction] = useState<string | null>(null)
+  const [typingSpeed, setTypingSpeed] = useState(0)
+  const typingSamplesRef = useRef<Array<{ at: number; chars: number }>>([])
 
   useEffect(() => {
     setTitle(scene?.title ?? '')
@@ -437,7 +709,22 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
   // The floating action menu is transient: drop it on scene change or any scroll.
   useEffect(() => {
     setMenu(null)
+    setSelectionRange(null)
+    typingSamplesRef.current = []
+    setTypingSpeed(0)
   }, [sceneId])
+
+  // Let the typing-speed indicator decay while the author pauses.
+  useEffect(() => {
+    if (typingSpeed === 0) return
+    const timer = setInterval(() => {
+      const now = Date.now()
+      const samples = typingSamplesRef.current.filter(sample => now - sample.at <= TYPING_WINDOW_MS)
+      typingSamplesRef.current = samples
+      setTypingSpeed(computeTypingSpeed(samples, now))
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [typingSpeed === 0])
 
   useEffect(() => {
     if (!menu) return
@@ -446,12 +733,56 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
     return () => window.removeEventListener('scroll', hide, true)
   }, [menu])
 
+  // Live companion mode: arm once per scene/activation (after the draft is
+  // available) so paragraphs that already existed are not analyzed retroactively.
+  const companionConfig = (state.aiConfig ?? DEFAULT_AI_CONFIG).companion
+  const companionOpen = listPanels(state.layout.root).some(panel => panel.kind === 'companion')
+  const companionActive = companionConfig.enabled && companionOpen
+  const companionArmKey = `${state.project?.path ?? ''}:${sceneId ?? ''}:${companionActive ? '1' : '0'}`
+  const draftReady = draft !== undefined
+  useEffect(() => {
+    if (!companionActive || !sceneId || !draftReady) return
+    const text = studio.getState().drafts[sceneId]?.text ?? ''
+    studio.actions.armCompanion(sceneId, text)
+  }, [companionArmKey, draftReady, state.aiConfig])
+
+  // Debounced background check: never blocks typing and never moves focus.
+  useEffect(() => {
+    if (!companionActive || !sceneId || !draft) return
+    const timer = setTimeout(() => {
+      const text = studio.getState().drafts[sceneId]?.text ?? ''
+      studio.actions.checkCompanion(sceneId, text)
+    }, companionConfig.debounceMs)
+    return () => clearTimeout(timer)
+  }, [companionActive, sceneId, draft?.text, state.aiConfig])
+
   if (!project) return <div className="np-panel-message">{t('noProject')}</div>
   if (!sceneId || !scene) return <div className="np-panel-message">{t('noScene')}</div>
   if (!draft) return <div className="np-panel-message">{t('loading')}</div>
 
   const statusClass = draft.conflict ? 'is-conflict' : draft.dirty ? 'is-dirty' : ''
   const statusText = draft.saving ? t('saving') : draft.conflict ? t('conflict') : draft.dirty ? t('unsaved') : t('saved')
+  const selectedText = selectionRange && selectionRange.end > selectionRange.start
+    ? draft.text.slice(selectionRange.start, selectionRange.end)
+    : ''
+  const selectedWords = selectedText.trim() === '' ? 0 : countWords(selectedText)
+  const selectionConfig = state.aiConfig?.selection ?? DEFAULT_AI_CONFIG.selection
+  const menuActions = selectionConfig.actions.filter(action => action.enabled)
+  const menuItemCount = (selectionConfig.showQuote ? 1 : 0) + (selectionConfig.showAnchor ? 1 : 0) + menuActions.length
+  const totalTokens = usageTotalTokens(tokenUsage)
+  const cacheRate = cacheHitPercent(tokenUsage.cacheReadTokens, usagePromptTokens(tokenUsage))
+  const usageHint = [
+    t('tokenUsageHint'),
+    `${t('tokenUsageDetailTotal')}: ${formatExactCount(totalTokens)}`,
+    `${t('tokenUsageDetailInput')}: ${formatExactCount(tokenUsage.inputTokens)}`,
+    `${t('tokenUsageDetailCacheRead')}: ${formatExactCount(tokenUsage.cacheReadTokens)}`,
+    ...(tokenUsage.cacheWriteTokens > 0
+      ? [`${t('tokenUsageDetailCacheWrite')}: ${formatExactCount(tokenUsage.cacheWriteTokens)}`]
+      : []),
+    `${t('tokenUsageDetailOutput')}: ${formatExactCount(tokenUsage.outputTokens)}`,
+    `${t('tokenUsageDetailChat')}: ${formatExactCount(usageTotalTokens(chatUsage))}`,
+    `${t('tokenUsageDetailWorkbench')}: ${formatExactCount(usageTotalTokens(state.usage?.totals ?? emptyTokenUsageTotals()))}`,
+  ].join('\n')
 
   // Track the textarea selection and place a compact, viewport-clamped menu near it.
   const syncSelection = (element: HTMLTextAreaElement, point?: { x: number; y: number }) => {
@@ -460,13 +791,15 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
     const selected = element.value.slice(start, end)
     if (selected.trim() === '') {
       studio.actions.clearSelection()
+      setSelectionRange(null)
       setMenu(null)
       return
     }
     studio.actions.setSelection(sceneId, selected)
+    setSelectionRange({ start, end })
     const rect = element.getBoundingClientRect()
-    const width = 168
-    const height = 38
+    const width = 460
+    const height = 16 + Math.max(1, Math.ceil(menuItemCount / 4)) * 30
     const rawX = point?.x ?? rect.left + 12
     const rawY = point?.y ?? rect.top + 10
     const x = Math.min(Math.max(8, rawX), Math.max(8, window.innerWidth - width - 8))
@@ -477,8 +810,39 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
   const selection = state.selection
   const anchorBusy = Boolean((state as any).anchorBusy)
   const showSelectionMenu = Boolean(
-    menu && selection && selection.sceneId === sceneId && selection.text.trim() !== '',
+    menu && selection && selection.sceneId === sceneId && selection.text.trim() !== '' && menuItemCount > 0,
   )
+
+  const runAction = async (action: SelectionAction) => {
+    if (!selection || selection.sceneId !== sceneId || runningAction !== null || !selectionRange) return
+    const range = selectionRange
+    const selectedText = selection.text
+    const current = studio.getState().drafts[sceneId]?.text ?? ''
+    if (current.slice(range.start, range.end) !== selectedText) {
+      studio.actions.setNotice(t('selectionStale'))
+      setMenu(null)
+      return
+    }
+    const before = current.slice(Math.max(0, range.start - 1500), range.start)
+    const after = current.slice(range.end, range.end + 1500)
+    setRunningAction(action.id)
+    const result = await studio.actions.runSelectionAction(action.id, selectedText, before, after)
+    setRunningAction(null)
+    if (result === null) return
+    const latest = studio.getState().drafts[sceneId]?.text ?? ''
+    if (latest.slice(range.start, range.end) !== selectedText) {
+      studio.actions.setNotice(t('selectionStale'))
+      setMenu(null)
+      return
+    }
+    const nextText = action.mode === 'append'
+      ? latest.slice(0, range.end) + result + latest.slice(range.end)
+      : latest.slice(0, range.start) + result + latest.slice(range.end)
+    studio.actions.updateDraft(sceneId, nextText)
+    studio.actions.clearSelection()
+    setSelectionRange(null)
+    setMenu(null)
+  }
 
   const commitTitle = () => {
     const next = title.trim()
@@ -488,6 +852,14 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
 
   return (
     <div className="np-editor">
+      <div className="np-editor-usage" title={usageHint} data-novel-usage>
+        <span className="np-editor-usage-total">
+          {t('tokenUsageTotal')} {formatTokenCount(totalTokens)} {t('tokenUnit')}
+        </span>
+        <span className="np-editor-usage-cache">
+          {t('tokenUsageCache')} {cacheRate === null ? '—' : `${cacheRate}%`}
+        </span>
+      </div>
       <div className="np-editor-head">
         <input
           className="np-editor-title"
@@ -522,7 +894,27 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
         spellCheck={false}
         aria-label={t('editor')}
         placeholder={t('writePlaceholder')}
-        onChange={event => studio.actions.updateDraft(sceneId, event.target.value)}
+        onChange={(event) => {
+          const nextText = event.target.value
+          const delta = nextText.length - draft.text.length
+          if (delta > 0) {
+            const now = Date.now()
+            const samples = typingSamplesRef.current.filter(sample => now - sample.at <= TYPING_WINDOW_MS)
+            samples.push({ at: now, chars: delta })
+            typingSamplesRef.current = samples
+            setTypingSpeed(computeTypingSpeed(samples, now))
+          }
+          const start = event.target.selectionStart
+          const end = event.target.selectionEnd
+          if (start === end) {
+            setSelectionRange(null)
+            studio.actions.clearSelection()
+          } else {
+            setSelectionRange({ start, end })
+            studio.actions.setSelection(sceneId, nextText.slice(start, end))
+          }
+          studio.actions.updateDraft(sceneId, nextText)
+        }}
         onMouseUp={(event) => syncSelection(event.currentTarget, { x: event.clientX, y: event.clientY })}
         onKeyUp={(event) => syncSelection(event.currentTarget)}
         onSelect={(event) => syncSelection(event.currentTarget)}
@@ -542,31 +934,51 @@ function EditorPanel({ studio, t, quoteToChat }: any) {
           style={{ left: menu?.x ?? 0, top: menu?.y ?? 0 }}
           onMouseDown={(event) => event.preventDefault()}
         >
-          <button
-            type="button"
-            className="np-btn"
-            role="menuitem"
-            onClick={() => {
-              const ok = quoteToChat?.(selection?.text ?? '')
-              if (ok === false) studio.actions.setNotice(t('quoteFailed'))
-              setMenu(null)
-            }}
-          >{t('selectionQuote')}</button>
-          <button
-            type="button"
-            className="np-btn"
-            role="menuitem"
-            disabled={anchorBusy}
-            onClick={() => {
-              const text = selection?.text ?? ''
-              setMenu(null)
-              void (studio.actions as any).addAnchor(sceneId, text)
-            }}
-          >{anchorBusy ? t('anchorBusy') : t('selectionAddAnchor')}</button>
+          {selectionConfig.showQuote ? (
+            <button
+              type="button"
+              className="np-btn"
+              role="menuitem"
+              disabled={runningAction !== null}
+              onClick={() => {
+                const ok = quoteToChat?.(selection?.text ?? '')
+                if (ok === false) studio.actions.setNotice(t('quoteFailed'))
+                setMenu(null)
+              }}
+            >{t('selectionQuote')}</button>
+          ) : null}
+          {selectionConfig.showAnchor ? (
+            <button
+              type="button"
+              className="np-btn"
+              role="menuitem"
+              disabled={anchorBusy || runningAction !== null}
+              onClick={() => {
+                const text = selection?.text ?? ''
+                setMenu(null)
+                void (studio.actions as any).addAnchor(sceneId, text)
+              }}
+            >{anchorBusy ? t('anchorBusy') : t('selectionAddAnchor')}</button>
+          ) : null}
+          {menuActions.map(action => (
+            <button
+              key={action.id}
+              type="button"
+              className="np-btn np-selection-ai-btn"
+              role="menuitem"
+              disabled={runningAction !== null || anchorBusy}
+              title={action.label}
+              onClick={() => { void runAction(action) }}
+            >{runningAction === action.id ? t('selectionBusy') : action.label}</button>
+          ))}
         </div>
       ) : null}
       <div className="np-editor-foot">
-        <span>{countWords(draft.text)} {t('words')}</span>
+        {selectedWords > 0 ? (
+          <span className="np-editor-foot-selection">{t('selectedWords')} {selectedWords} {t('words')}</span>
+        ) : null}
+        <span className="np-editor-foot-speed" title={t('typingSpeedHint')}>{t('typingSpeed')} {typingSpeed} {t('wordsPerMinute')}</span>
+        <span className="np-editor-foot-total">{t('bodyWords')} {countWords(draft.text)} {t('words')}</span>
       </div>
     </div>
   )
@@ -673,7 +1085,7 @@ function AnchorsPanel({ studio, t }: any) {
 }
 
 interface OutlineMenuState {
-  kind: 'scene' | 'chapter' | 'volume'
+  kind: BinderKind
   id: string
   x: number
   y: number
@@ -713,13 +1125,11 @@ interface ConfirmDeleteState {
   title: string
 }
 
-/** Derived chapter progress: word count vs target, with a 0–1 ratio. */
-function chapterProgress(chapter: { words: number; targetWords?: number }): number {
-  if (!chapter.targetWords || chapter.targetWords <= 0) return 0
-  return Math.min(1, chapter.words / chapter.targetWords)
+function normalizeSceneStatus(status?: string): 'draft' | 'writing' | 'done' {
+  return status === 'writing' || status === 'done' ? status : 'draft'
 }
 
-/** Outline panel: volumes, chapters, scenes; selecting a scene drives the editor. */
+/** Outline panel: a Scrivener-style binder tree (project > volumes > chapters > scenes). */
 function OutlinePanel({ studio, t }: any) {
   const state = useStudio(studio)
   const project = state.project
@@ -728,22 +1138,26 @@ function OutlinePanel({ studio, t }: any) {
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDeleteState | null>(null)
   const [chapterEdit, setChapterEdit] = useState<ChapterEditState | null>(null)
   const [sceneEdit, setSceneEdit] = useState<SceneEditState | null>(null)
+  const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  const distribution = useMemo(() => {
-    const counts = { draft: 0, writing: 0, done: 0 }
-    let total = 0
-    for (const volume of project?.outline.volumes ?? []) {
-      for (const chapter of volume.chapters) {
-        for (const scene of chapter.scenes) {
-          const words = scene.words ?? 0
-          total += words
-          const status = scene.status === 'writing' || scene.status === 'done' ? scene.status : 'draft'
-          counts[status] += words
-        }
-      }
-    }
-    return { total, ...counts }
-  }, [project])
+  const treeRef = useRef<HTMLDivElement>(null)
+
+  const outlineSearch = typeof state.outlineSearch === 'string' ? state.outlineSearch : ''
+  const outlineFilter = typeof state.outlineFilter === 'string' ? state.outlineFilter : 'all'
+  const collapsed = Array.isArray(state.collapsed) ? state.collapsed : []
+  const filter = outlineFilter as BinderFilter
+  const filtering = isBinderFiltering(outlineSearch, filter)
+
+  const rows = useMemo<BinderRow[]>(
+    () => project ? buildBinderRows(project, { collapsed, query: outlineSearch, filter }) : [],
+    [project, collapsed, outlineSearch, filter],
+  )
+
+  useEffect(() => {
+    setMenu(null)
+    setRenaming(null)
+    setFocusedKey(null)
+  }, [project?.path])
 
   useEffect(() => {
     if (!menu) return
@@ -761,35 +1175,53 @@ function OutlinePanel({ studio, t }: any) {
 
   if (!project) return <div className="np-panel-message">{t('noProject')}</div>
 
-  const outlineSearch = typeof state.outlineSearch === 'string' ? state.outlineSearch : ''
-  const outlineFilter = typeof state.outlineFilter === 'string' ? state.outlineFilter : 'all'
-  const query = outlineSearch.trim().toLowerCase()
-  const filtering = query !== '' || outlineFilter !== 'all'
-  const collapsedVolumes: string[] = state.collapsed?.volumes ?? []
-  const collapsedChapters: string[] = state.collapsed?.chapters ?? []
+  const activeKey = rows.find(row => row.kind === 'scene' && row.id === state.activeSceneId)?.key ?? null
+  const rovingKey = rows.some(row => row.key === focusedKey) ? focusedKey : (activeKey ?? rows[0]?.key ?? null)
 
-  const textOf = (...values: Array<string | string[] | number | undefined | null>): string =>
-    values
-      .flatMap(value => (Array.isArray(value) ? value : [value]))
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-  const matchesQuery = (text: string) => query === '' || text.includes(query)
-  const sceneText = (scene: any) => textOf(
-    scene.title, scene.summary, scene.pov, scene.characters,
-    scene.conflict, scene.hook, scene.foreshadowing, scene.notes,
-  )
-  const sceneVisible = (scene: any) =>
-    matchesQuery(sceneText(scene)) && (outlineFilter === 'all' || (scene.status ?? 'draft') === outlineFilter)
+  const toggleNode = (row: BinderRow) => {
+    if (filtering || !row.hasChildren) return
+    studio.actions.toggleBinderCollapsed(row.id)
+  }
 
-  const openMenu = (event: any, kind: 'scene' | 'chapter' | 'volume', id: string) => {
+  const activateRow = (row: BinderRow) => {
+    setFocusedKey(row.key)
+    if (row.kind === 'scene') {
+      void studio.actions.selectScene(row.id)
+      return
+    }
+    toggleNode(row)
+  }
+
+  const focusRowAt = (index: number) => {
+    const container = treeRef.current
+    if (!container) return
+    const items = container.querySelectorAll<HTMLElement>('[role="treeitem"]')
+    const target = items[Math.max(0, Math.min(index, items.length - 1))]
+    target?.focus()
+  }
+
+  const moveFocus = (index: number) => {
+    const target = rows[index]
+    if (!target) return
+    setFocusedKey(target.key)
+    focusRowAt(index)
+  }
+
+  const openMenuAt = (x: number, y: number, kind: BinderKind, id: string) => {
+    const width = 168
+    const height = kind === 'chapter' ? 196 : kind === 'project' ? 112 : 176
+    setMenu({
+      kind,
+      id,
+      x: Math.min(Math.max(8, x), window.innerWidth - width - 8),
+      y: Math.min(Math.max(8, y), window.innerHeight - height - 8),
+    })
+  }
+
+  const openMenu = (event: any, kind: BinderKind, id: string) => {
     event.stopPropagation()
     const rect = event.currentTarget.getBoundingClientRect()
-    const width = 148
-    const height = kind === 'chapter' ? 168 : 160
-    const x = Math.min(Math.max(8, rect.right - width), window.innerWidth - width - 8)
-    const y = Math.min(rect.bottom + 4, window.innerHeight - height - 8)
-    setMenu({ kind, id, x, y })
+    openMenuAt(rect.left, rect.bottom + 4, kind, id)
   }
 
   const startRename = (kind: 'scene' | 'chapter' | 'volume', id: string, value: string) => {
@@ -896,6 +1328,24 @@ function OutlinePanel({ studio, t }: any) {
     >{label}</button>
   )
 
+  const findChapter = (id: string) => {
+    for (const volume of project.outline.volumes) {
+      const index = volume.chapters.findIndex(candidate => candidate.id === id)
+      if (index !== -1) return { volume, chapter: volume.chapters[index]!, index }
+    }
+    return null
+  }
+
+  const findScene = (id: string) => {
+    for (const volume of project.outline.volumes) {
+      for (const chapter of volume.chapters) {
+        const index = chapter.scenes.findIndex(candidate => candidate.id === id)
+        if (index !== -1) return { chapter, scene: chapter.scenes[index]!, index }
+      }
+    }
+    return null
+  }
+
   const menuPanel = menu ? (
     <div
       ref={menuRef}
@@ -904,25 +1354,13 @@ function OutlinePanel({ studio, t }: any) {
       style={{ left: menu.x, top: menu.y }}
       onPointerDown={event => event.stopPropagation()}
     >
-      {menu.kind === 'scene' ? (() => {
-        for (const volume of project.outline.volumes) {
-          for (const chapter of volume.chapters) {
-            const index = chapter.scenes.findIndex(scene => scene.id === menu.id)
-            if (index === -1) continue
-            const scene = chapter.scenes[index]!
-            return (
-              <>
-                {menuItem(t('rename'), () => startRename('scene', scene.id, scene.title))}
-                {menuItem(t('editDetails'), () => startSceneEdit(scene))}
-                {menuItem(t('moveUp'), () => { void studio.actions.moveScene(scene.id, 'up') }, index === 0)}
-                {menuItem(t('moveDown'), () => { void studio.actions.moveScene(scene.id, 'down') }, index === chapter.scenes.length - 1)}
-                {menuItem(t('delete'), () => setConfirmDelete({ kind: 'scene', id: scene.id, title: scene.title }), false, true)}
-              </>
-            )
-          }
-        }
-        return null
-      })() : menu.kind === 'volume' ? (() => {
+      {menu.kind === 'project' ? (
+        <>
+          {menuItem(t('addVolume'), () => { void studio.actions.addVolume() })}
+          {menuItem(t('expandAll'), () => { studio.actions.setBinderCollapsed([]) }, filtering)}
+          {menuItem(t('collapseAll'), () => { studio.actions.setBinderCollapsed(collapsibleBinderIds(project)) }, filtering)}
+        </>
+      ) : menu.kind === 'volume' ? (() => {
         const index = project.outline.volumes.findIndex(volume => volume.id === menu.id)
         if (index === -1) return null
         const volume = project.outline.volumes[index]!
@@ -935,26 +1373,78 @@ function OutlinePanel({ studio, t }: any) {
             {menuItem(t('delete'), () => setConfirmDelete({ kind: 'volume', id: volume.id, title: volume.title }), false, true)}
           </>
         )
+      })() : menu.kind === 'chapter' ? (() => {
+        const found = findChapter(menu.id)
+        if (!found) return null
+        const { volume, chapter, index } = found
+        return (
+          <>
+            {menuItem(t('rename'), () => startRename('chapter', chapter.id, chapter.title))}
+            {menuItem(t('addScene'), () => { void studio.actions.addScene(chapter.id) })}
+            {menuItem(t('editDetails'), () => startChapterEdit(chapter))}
+            {menuItem(t('moveUp'), () => { void studio.actions.moveChapter(chapter.id, 'up') }, index === 0)}
+            {menuItem(t('moveDown'), () => { void studio.actions.moveChapter(chapter.id, 'down') }, index === volume.chapters.length - 1)}
+            {menuItem(t('delete'), () => setConfirmDelete({ kind: 'chapter', id: chapter.id, title: chapter.title }), false, true)}
+          </>
+        )
       })() : (() => {
-        for (const volume of project.outline.volumes) {
-          const index = volume.chapters.findIndex(candidate => candidate.id === menu.id)
-          if (index === -1) continue
-          const chapter = volume.chapters[index]!
-          return (
-            <>
-              {menuItem(t('rename'), () => startRename('chapter', chapter.id, chapter.title))}
-              {menuItem(t('addScene'), () => { void studio.actions.addScene(chapter.id) })}
-              {menuItem(t('editDetails'), () => startChapterEdit(chapter))}
-              {menuItem(t('moveUp'), () => { void studio.actions.moveChapter(chapter.id, 'up') }, index === 0)}
-              {menuItem(t('moveDown'), () => { void studio.actions.moveChapter(chapter.id, 'down') }, index === volume.chapters.length - 1)}
-              {menuItem(t('delete'), () => setConfirmDelete({ kind: 'chapter', id: chapter.id, title: chapter.title }), false, true)}
-            </>
-          )
-        }
-        return null
+        const found = findScene(menu.id)
+        if (!found) return null
+        const { chapter, scene, index } = found
+        return (
+          <>
+            {menuItem(t('rename'), () => startRename('scene', scene.id, scene.title))}
+            {menuItem(t('editDetails'), () => startSceneEdit(scene))}
+            {menuItem(t('moveUp'), () => { void studio.actions.moveScene(scene.id, 'up') }, index === 0)}
+            {menuItem(t('moveDown'), () => { void studio.actions.moveScene(scene.id, 'down') }, index === chapter.scenes.length - 1)}
+            {menuItem(t('delete'), () => setConfirmDelete({ kind: 'scene', id: scene.id, title: scene.title }), false, true)}
+          </>
+        )
       })()}
     </div>
   ) : null
+
+  const handleKeyDown = (event: any, row: BinderRow, index: number) => {
+    const key = event.key
+    if (key === 'ArrowDown') { event.preventDefault(); moveFocus(index + 1); return }
+    if (key === 'ArrowUp') { event.preventDefault(); moveFocus(index - 1); return }
+    if (key === 'Home') { event.preventDefault(); moveFocus(0); return }
+    if (key === 'End') { event.preventDefault(); moveFocus(rows.length - 1); return }
+    if (key === 'ArrowRight') {
+      event.preventDefault()
+      if (!row.hasChildren) return
+      if (!row.expanded) { toggleNode(row); return }
+      const child = rows[index + 1]
+      if (child && child.parentId === row.id) moveFocus(index + 1)
+      return
+    }
+    if (key === 'ArrowLeft') {
+      event.preventDefault()
+      if (row.hasChildren && row.expanded) { toggleNode(row); return }
+      if (row.parentId) {
+        const parentIndex = rows.findIndex(candidate => candidate.id === row.parentId)
+        if (parentIndex >= 0) moveFocus(parentIndex)
+      }
+      return
+    }
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault()
+      activateRow(row)
+      return
+    }
+    if (key === 'F2') {
+      if (row.kind !== 'project') {
+        event.preventDefault()
+        startRename(row.kind, row.id, row.title)
+      }
+      return
+    }
+    if (key === 'ContextMenu') {
+      event.preventDefault()
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+      openMenuAt(rect.left + 16, rect.bottom, row.kind, row.id)
+    }
+  }
 
   return (
     <div className="np-outline">
@@ -980,154 +1470,111 @@ function OutlinePanel({ studio, t }: any) {
         </select>
         <button
           type="button"
-          className="np-btn"
+          className="np-icon-btn"
+          title={t('expandAll')}
+          aria-label={t('expandAll')}
+          disabled={filtering}
+          onClick={() => { studio.actions.setBinderCollapsed([]) }}
+        ><Icon name="chevronsDown" size={13} /></button>
+        <button
+          type="button"
+          className="np-icon-btn"
+          title={t('collapseAll')}
+          aria-label={t('collapseAll')}
+          disabled={filtering}
+          onClick={() => { studio.actions.setBinderCollapsed(collapsibleBinderIds(project)) }}
+        ><Icon name="chevronsUp" size={13} /></button>
+        <button
+          type="button"
+          className="np-icon-btn"
           title={t('addVolume')}
           aria-label={t('addVolume')}
           onClick={() => { void studio.actions.addVolume() }}
-        ><Icon name="plus" size={12} />{t('addVolume')}</button>
+        ><Icon name="plus" size={13} /></button>
       </div>
-      <div className="np-distribution" title={t('wordDistribution')}>
-        <span className="np-distribution-total">{t('totalWords')} {distribution.total}</span>
-        <span className="np-distribution-track" aria-hidden="true">
-          {(['draft', 'writing', 'done'] as const).map(status => (
-            <span
-              key={status}
-              className={`np-distribution-seg is-${status}`}
-              style={{ width: `${distribution.total > 0 ? (distribution[status] / distribution.total) * 100 : 0}%` }}
-            />
-          ))}
-        </span>
-        <span className="np-distribution-legend">
-          {(['draft', 'writing', 'done'] as const).map(status => (
-            <span key={status}>
-              <span className={`np-status-dot is-${status}`} aria-hidden="true" />
-              {statusLabel(t, status)} {distribution[status]}
-            </span>
-          ))}
-        </span>
-      </div>
-      {project.outline.volumes.map(volume => {
-        const volumeExpanded = filtering || !collapsedVolumes.includes(volume.id)
-        const chapterViews = volume.chapters
-          .map(chapter => ({ chapter, scenes: chapter.scenes.filter(sceneVisible) }))
-          .filter(({ chapter, scenes }) => !filtering || matchesQuery(textOf(chapter.title, chapter.summary)) || scenes.length > 0)
-        if (filtering && !matchesQuery(textOf(volume.title, volume.summary)) && chapterViews.length === 0) return null
-        const volumeWords = volume.chapters.reduce((sum, chapter) => sum + (chapter.words ?? 0), 0)
-        return (
-          <section key={volume.id} className="np-volume">
-            <div className="np-volume-head">
-              <button
-                type="button"
-                className={`np-collapse-btn ${volumeExpanded ? 'is-open' : ''}`}
-                title={t(volumeExpanded ? 'collapse' : 'expand')}
-                aria-label={t(volumeExpanded ? 'collapse' : 'expand')}
-                aria-expanded={volumeExpanded}
-                onClick={() => { void studio.actions.toggleVolumeCollapsed(volume.id) }}
-              ><Icon name="chevron" size={12} /></button>
-              {renaming?.kind === 'volume' && renaming.id === volume.id
-                ? renameInput('volume', volume.id, volume.title)
-                : <h3
-                    className="np-volume-title"
-                    title={volume.title}
-                    onDoubleClick={() => startRename('volume', volume.id, volume.title)}
-                  >{volume.title}</h3>}
-              {volume.status
-                ? <span className={`np-status-dot is-${volume.status}`} aria-hidden="true" />
-                : null}
-              <span className="np-volume-meta">{volumeWords} {t('words')} · {volume.chapters.length} {t('chapters')}</span>
-              <button
-                type="button"
-                className="np-link-btn"
-                title={t('addChapter')}
-                onClick={() => { void studio.actions.addChapter(volume.id) }}
-              ><Icon name="plus" size={12} />{t('addChapter')}</button>
-              <button
-                type="button"
-                className="np-icon-btn"
-                title={t('more')}
-                aria-label={t('more')}
-                onClick={event => openMenu(event, 'volume', volume.id)}
-              ><Icon name="more" size={12} /></button>
+      <div className="np-binder" role="tree" aria-label={t('outline')} ref={treeRef}>
+        {rows.map((row, index) => {
+          const active = row.kind === 'scene' && row.id === state.activeSceneId
+          const status = row.kind === 'scene' ? normalizeSceneStatus(row.status) : (row.status ? normalizeSceneStatus(row.status) : null)
+          const showStatus = row.kind === 'scene' || Boolean(row.status)
+          const renamingThis = renaming !== null && renaming.kind === row.kind && renaming.id === row.id
+          return (
+            <div
+              key={row.key}
+              role="treeitem"
+              aria-level={row.depth + 1}
+              aria-expanded={row.hasChildren ? row.expanded : undefined}
+              aria-selected={active}
+              tabIndex={row.key === rovingKey ? 0 : -1}
+              data-binder-kind={row.kind}
+              className={`np-binder-row is-${row.kind} ${active ? 'is-active' : ''}`}
+              style={{ paddingLeft: `${6 + row.depth * 16}px` }}
+              onClick={(event) => {
+                event.stopPropagation()
+                ;(event.currentTarget as HTMLElement).focus()
+                activateRow(row)
+              }}
+              onDoubleClick={() => {
+                if (row.kind !== 'project') startRename(row.kind, row.id, row.title)
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                setFocusedKey(row.key)
+                openMenuAt(event.clientX, event.clientY, row.kind, row.id)
+              }}
+              onKeyDown={(event) => handleKeyDown(event, row, index)}
+            >
+              <span
+                className={`np-binder-chevron ${row.hasChildren ? '' : 'is-empty'} ${row.hasChildren && row.expanded ? 'is-open' : ''}`}
+                aria-hidden="true"
+                onClick={(event) => {
+                  if (!row.hasChildren) return
+                  event.stopPropagation()
+                  setFocusedKey(row.key)
+                  toggleNode(row)
+                }}
+              >{row.hasChildren ? <Icon name="chevron" size={11} /> : null}</span>
+              <span className={`np-binder-icon is-${row.kind === 'scene' ? 'scene' : 'folder'}`} aria-hidden="true">
+                <Icon name={row.kind === 'scene' ? 'file' : 'folder'} size={14} />
+              </span>
+              {renaming && renamingThis
+                ? renameInput(renaming.kind, renaming.id, renaming.value)
+                : <span className="np-binder-title" title={row.title}>{row.title || t('unnamed')}</span>}
+              {showStatus && status ? (
+                <span className={`np-status-dot is-${status}`} title={statusLabel(t, row.status)} aria-hidden="true" />
+              ) : null}
+              {row.kind === 'volume' ? (
+                <button
+                  type="button"
+                  className="np-icon-btn np-binder-action"
+                  title={t('addChapter')}
+                  aria-label={t('addChapter')}
+                  onClick={(event) => { event.stopPropagation(); void studio.actions.addChapter(row.id) }}
+                ><Icon name="plus" size={12} /></button>
+              ) : null}
+              {row.kind === 'chapter' ? (
+                <button
+                  type="button"
+                  className="np-icon-btn np-binder-action"
+                  title={t('addScene')}
+                  aria-label={t('addScene')}
+                  onClick={(event) => { event.stopPropagation(); void studio.actions.addScene(row.id) }}
+                ><Icon name="plus" size={12} /></button>
+              ) : null}
+              {row.kind !== 'project' ? (
+                <button
+                  type="button"
+                  className="np-icon-btn np-binder-more"
+                  title={t('more')}
+                  aria-label={t('more')}
+                  onClick={event => openMenu(event, row.kind, row.id)}
+                ><Icon name="more" size={12} /></button>
+              ) : null}
             </div>
-            {volumeExpanded ? chapterViews.map(({ chapter, scenes }) => {
-              const chapterExpanded = filtering || !collapsedChapters.includes(chapter.id)
-              return (
-                <div key={chapter.id} className="np-chapter">
-                  <div className="np-chapter-head">
-                    <button
-                      type="button"
-                      className={`np-collapse-btn ${chapterExpanded ? 'is-open' : ''}`}
-                      title={t(chapterExpanded ? 'collapse' : 'expand')}
-                      aria-label={t(chapterExpanded ? 'collapse' : 'expand')}
-                      aria-expanded={chapterExpanded}
-                      onClick={() => { void studio.actions.toggleChapterCollapsed(chapter.id) }}
-                    ><Icon name="chevron" size={12} /></button>
-                    {renaming?.kind === 'chapter' && renaming.id === chapter.id
-                      ? renameInput('chapter', chapter.id, chapter.title)
-                      : <span
-                          className="np-chapter-title"
-                          onDoubleClick={() => startRename('chapter', chapter.id, chapter.title)}
-                        >{chapter.title}</span>}
-                    {chapter.status && <span className={`np-status-dot is-${chapter.status}`} aria-hidden="true" />}
-                    <button type="button" className="np-icon-btn" title={t('addScene')} aria-label={t('addScene')} onClick={() => { void studio.actions.addScene(chapter.id) }}><Icon name="plus" size={12} /></button>
-                    <button type="button" className="np-icon-btn" title={t('more')} aria-label={t('more')} onClick={event => openMenu(event, 'chapter', chapter.id)}><Icon name="more" size={12} /></button>
-                  </div>
-                  {(chapter.summary || chapter.targetWords || chapter.words > 0) ? (
-                    <div className="np-chapter-meta">
-                      {chapter.summary ? <span className="np-chapter-summary" title={chapter.summary}>{chapter.summary}</span> : null}
-                      <span className="np-chapter-progress">
-                        <span className="np-chapter-progress-text">
-                          {chapter.words}{chapter.targetWords ? ` / ${chapter.targetWords}` : ''} {t('words')} · {chapter.sceneCount} {t('scenes')}
-                        </span>
-                        {chapter.targetWords && chapter.targetWords > 0 ? (
-                          <span className="np-progress-track">
-                            <span className="np-progress-fill" style={{ width: `${Math.round(chapterProgress(chapter) * 100)}%` }} />
-                          </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  ) : null}
-                  {chapterExpanded ? (
-                    <>
-                      {scenes.length === 0 && chapter.scenes.length === 0
-                        ? <div className="np-empty-hint">{t('noScenes')}</div>
-                        : null}
-                      {scenes.map(scene => (
-                        <div
-                          key={scene.id}
-                          className={`np-scene ${scene.id === state.activeSceneId ? 'is-active' : ''}`}
-                        >
-                          {renaming?.kind === 'scene' && renaming.id === scene.id
-                            ? renameInput('scene', scene.id, scene.title)
-                            : <button
-                                type="button"
-                                className="np-scene-main"
-                                onClick={() => { void studio.actions.selectScene(scene.id) }}
-                                onDoubleClick={() => startRename('scene', scene.id, scene.title)}
-                              >
-                                <span className="np-scene-title">{scene.title}</span>
-                                <span className="np-scene-meta">
-                                  <span className={`np-status-dot is-${scene.status ?? 'draft'}`} aria-hidden="true" />
-                                  {statusLabel(t, scene.status)} · {scene.words} {t('words')}
-                                </span>
-                              </button>}
-                          <button
-                            type="button"
-                            className="np-icon-btn np-scene-more"
-                            title={t('more')}
-                            aria-label={t('more')}
-                            onClick={event => openMenu(event, 'scene', scene.id)}
-                          ><Icon name="more" size={12} /></button>
-                        </div>
-                      ))}
-                    </>
-                  ) : null}
-                </div>
-              )
-            }) : null}
-          </section>
-        )
-      })}
+          )
+        })}
+      </div>
       {menuPanel}
       {confirmDelete ? (
         <Dialog
@@ -1637,6 +2084,693 @@ function LayoutView({ node, ctx }: { node: LayoutNode; ctx: PanelContext }) {
   return <SplitView node={node} ctx={ctx} />
 }
 
+interface AiSettingsFormState {
+  chat: {
+    systemPrompt: string
+    extraInstructions: string
+    includeProjectContext: boolean
+    contextMaxLines: string
+  }
+  anchor: {
+    systemPrompt: string
+    userPromptTemplate: string
+    maxTokens: string
+    passageLimit: string
+    provider: string
+    model: string
+  }
+  selection: {
+    showQuote: boolean
+    showAnchor: boolean
+    actions: SelectionAction[]
+  }
+  companion: {
+    enabled: boolean
+    mode: CompanionMode
+    version: number
+    minChars: string
+    minLines: string
+    debounceMs: string
+    actions: CompanionAction[]
+  }
+}
+
+function toAiSettingsForm(config: AiConfig): AiSettingsFormState {
+  return {
+    chat: {
+      systemPrompt: config.chat.systemPrompt,
+      extraInstructions: config.chat.extraInstructions,
+      includeProjectContext: config.chat.includeProjectContext,
+      contextMaxLines: String(config.chat.contextMaxLines),
+    },
+    anchor: {
+      systemPrompt: config.anchor.systemPrompt,
+      userPromptTemplate: config.anchor.userPromptTemplate,
+      maxTokens: String(config.anchor.maxTokens),
+      passageLimit: String(config.anchor.passageLimit),
+      provider: config.anchor.provider,
+      model: config.anchor.model,
+    },
+    selection: {
+      showQuote: config.selection.showQuote,
+      showAnchor: config.selection.showAnchor,
+      actions: config.selection.actions.map(action => ({ ...action })),
+    },
+    companion: {
+      enabled: config.companion.enabled,
+      mode: config.companion.mode,
+      version: config.companion.version,
+      minChars: String(config.companion.minChars),
+      minLines: String(config.companion.minLines),
+      debounceMs: String(config.companion.debounceMs),
+      actions: config.companion.actions.map(action => ({ ...action })),
+    },
+  }
+}
+
+/** Settings center: project-level AI prompts and parameters. */
+function AiSettingsDialog({ studio, t, onClose, initialTab = 'chat' }: any) {
+  const [form, setForm] = useState<AiSettingsFormState | null>(null)
+  const [defaults, setDefaults] = useState<AiConfig | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [completing, setCompleting] = useState<string | null>(null)
+  const [lastBefore, setLastBefore] = useState<Record<string, string>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'chat' | 'selection' | 'companion' | 'anchor'>(initialTab)
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const loaded = await studio.actions.loadAiConfig()
+      if (cancelled) return
+      if (loaded) {
+        setForm(toAiSettingsForm(loaded.config))
+        setDefaults(loaded.defaults)
+      } else {
+        setError(t('aiSettingsLoadFailed'))
+      }
+      setLoading(false)
+    })()
+    return () => { cancelled = true }
+  }, [])
+
+  const updateChat = (patch: Partial<AiSettingsFormState['chat']>) => {
+    setForm(current => current ? { ...current, chat: { ...current.chat, ...patch } } : current)
+  }
+  const updateAnchor = (patch: Partial<AiSettingsFormState['anchor']>) => {
+    setForm(current => current ? { ...current, anchor: { ...current.anchor, ...patch } } : current)
+  }
+
+  const updateSelection = (patch: Partial<AiSettingsFormState['selection']>) => {
+    setForm(current => current ? { ...current, selection: { ...current.selection, ...patch } } : current)
+  }
+
+  const updateAction = (index: number, patch: Partial<SelectionAction>) => {
+    setForm(current => current ? {
+      ...current,
+      selection: {
+        ...current.selection,
+        actions: current.selection.actions.map((action, actionIndex) =>
+          actionIndex === index ? { ...action, ...patch } : action),
+      },
+    } : current)
+  }
+
+  const addAction = () => {
+    setForm(current => {
+      if (!current) return current
+      const action: SelectionAction = {
+        id: `action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        label: t('selectionActionDefaultName'),
+        prompt: t('selectionActionDefaultPrompt'),
+        mode: 'replace',
+        enabled: true,
+      }
+      return {
+        ...current,
+        selection: { ...current.selection, actions: [...current.selection.actions, action] },
+      }
+    })
+  }
+
+  const removeAction = (index: number) => {
+    setForm(current => current ? {
+      ...current,
+      selection: {
+        ...current.selection,
+        actions: current.selection.actions.filter((_, actionIndex) => actionIndex !== index),
+      },
+    } : current)
+  }
+
+  const moveAction = (index: number, direction: -1 | 1) => {
+    setForm(current => {
+      if (!current) return current
+      const target = index + direction
+      if (target < 0 || target >= current.selection.actions.length) return current
+      const actions = [...current.selection.actions]
+      const [item] = actions.splice(index, 1)
+      actions.splice(target, 0, item!)
+      return { ...current, selection: { ...current.selection, actions } }
+    })
+  }
+
+  const updateCompanion = (patch: Partial<AiSettingsFormState['companion']>) => {
+    setForm(current => current ? { ...current, companion: { ...current.companion, ...patch } } : current)
+  }
+
+  const updateCompanionAction = (index: number, patch: Partial<CompanionAction>) => {
+    setForm(current => current ? {
+      ...current,
+      companion: {
+        ...current.companion,
+        actions: current.companion.actions.map((action, actionIndex) =>
+          actionIndex === index ? { ...action, ...patch } : action),
+      },
+    } : current)
+  }
+
+  const addCompanionAction = () => {
+    setForm(current => {
+      if (!current) return current
+      const action: CompanionAction = {
+        id: `companion-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        label: t('companionActionDefaultName'),
+        prompt: t('companionActionDefaultPrompt'),
+        enabled: true,
+      }
+      return {
+        ...current,
+        companion: { ...current.companion, actions: [...current.companion.actions, action] },
+      }
+    })
+  }
+
+  const removeCompanionAction = (index: number) => {
+    setForm(current => current ? {
+      ...current,
+      companion: {
+        ...current.companion,
+        actions: current.companion.actions.filter((_, actionIndex) => actionIndex !== index),
+      },
+    } : current)
+  }
+
+  const moveCompanionAction = (index: number, direction: -1 | 1) => {
+    setForm(current => {
+      if (!current) return current
+      const target = index + direction
+      if (target < 0 || target >= current.companion.actions.length) return current
+      const actions = [...current.companion.actions]
+      const [item] = actions.splice(index, 1)
+      actions.splice(target, 0, item!)
+      return { ...current, companion: { ...current.companion, actions } }
+    })
+  }
+
+  const completeField = async (field: string, instruction: string, apply: (text: string) => void, undoKey = field) => {
+    if (!form || completing !== null) return
+    if (instruction.trim() === '') {
+      setError(t('aiCompleteEmpty'))
+      return
+    }
+    setCompleting(field)
+    setError(null)
+    const result = await studio.actions.completeAiPrompt(field, instruction)
+    setCompleting(null)
+    if (result === null) {
+      setError(t('aiCompleteFailed'))
+      return
+    }
+    setLastBefore(current => ({ ...current, [undoKey]: instruction }))
+    apply(result)
+  }
+
+  const promptActions = (field: string, value: string, apply: (text: string) => void, undoKey = field) => (
+    <div className="np-settings-prompt-actions">
+      <button
+        type="button"
+        className="np-btn np-ai-complete-btn"
+        disabled={completing !== null || saving || value.trim() === ''}
+        onClick={() => { void completeField(field, value, apply, undoKey) }}
+      ><Icon name="sparkles" size={12} />{completing === field ? t('aiCompleting') : t('aiComplete')}</button>
+      {lastBefore[undoKey] !== undefined ? (
+        <button
+          type="button"
+          className="np-btn"
+          disabled={completing !== null || saving}
+          onClick={() => {
+            const previous = lastBefore[undoKey]!
+            apply(previous)
+            setLastBefore(current => {
+              const next = { ...current }
+              delete next[undoKey]
+              return next
+            })
+          }}
+        >{t('aiCompleteUndo')}</button>
+      ) : null}
+      <span className="np-settings-hint">{t('aiCompleteHint')}</span>
+    </div>
+  )
+
+  const save = async () => {
+    if (!form || !defaults || saving) return
+    setSaving(true)
+    setError(null)
+    const payload = normalizeAiConfig(form, defaults)
+    const ok = await studio.actions.saveAiConfig(payload)
+    setSaving(false)
+    if (ok) {
+      studio.actions.setNotice(t('aiSettingsSaved'))
+      onClose()
+    } else {
+      setError(t('aiSettingsSaveFailed'))
+    }
+  }
+
+  if (loading) {
+    return (
+      <Dialog t={t} title={t('settingsCenter')} onClose={onClose} wide>
+        <p>{t('settingsLoading')}</p>
+      </Dialog>
+    )
+  }
+  if (!form || !defaults) {
+    return (
+      <Dialog
+        t={t}
+        title={t('settingsCenter')}
+        onClose={onClose}
+        wide
+        footer={<button type="button" className="np-btn" onClick={onClose}>{t('close')}</button>}
+      >
+        <p>{error ?? t('aiSettingsLoadFailed')}</p>
+      </Dialog>
+    )
+  }
+
+  return (
+    <Dialog
+      t={t}
+      title={t('settingsCenter')}
+      onClose={onClose}
+      wide
+      tabs={(
+        <div className="np-settings-tabs" role="tablist" aria-label={t('settingsCenter')}>
+          {([
+            ['chat', t('settingsTabChat')],
+            ['selection', t('settingsTabSelection')],
+            ['companion', t('settingsTabCompanion')],
+            ['anchor', t('settingsTabAnchor')],
+          ] as const).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === key}
+              className={`np-settings-tab ${activeTab === key ? 'is-active' : ''}`}
+              onClick={() => setActiveTab(key)}
+            >{label}</button>
+          ))}
+        </div>
+      )}
+      footer={(
+        <>
+          <button type="button" className="np-btn" disabled={completing !== null || saving} onClick={() => { setForm(toAiSettingsForm(defaults)); setError(null); setLastBefore({}) }}>{t('resetDefaults')}</button>
+          <span className="np-settings-spacer" />
+          <button type="button" className="np-btn" onClick={onClose}>{t('cancel')}</button>
+          <button type="button" className="np-btn is-primary" disabled={saving || completing !== null} onClick={() => { void save() }}>{saving ? t('saving') : t('save')}</button>
+        </>
+      )}
+    >
+      <p className="np-settings-intro">{t('settingsIntro')}</p>
+      <section className="np-settings-section" hidden={activeTab !== 'chat'}>
+        <h3>{t('settingsChatSection')}</h3>
+        <p className="np-settings-hint">{t('settingsChatHint')}</p>
+        <label className="np-field">
+          <span>{t('aiChatPrompt')}</span>
+          <textarea
+            className="np-detail-textarea np-settings-prompt"
+            value={form.chat.systemPrompt}
+            onChange={event => updateChat({ systemPrompt: event.target.value })}
+          />
+        </label>
+        {promptActions('chat.systemPrompt', form.chat.systemPrompt, text => updateChat({ systemPrompt: text }))}
+        <label className="np-field">
+          <span>{t('aiChatExtra')}</span>
+          <textarea
+            className="np-detail-textarea"
+            value={form.chat.extraInstructions}
+            onChange={event => updateChat({ extraInstructions: event.target.value })}
+          />
+        </label>
+        {promptActions('chat.extraInstructions', form.chat.extraInstructions, text => updateChat({ extraInstructions: text }))}
+        <label className="np-checkbox-row">
+          <input
+            type="checkbox"
+            checked={form.chat.includeProjectContext}
+            onChange={event => updateChat({ includeProjectContext: event.target.checked })}
+          />
+          <span>{t('aiIncludeContext')}</span>
+        </label>
+        <label className="np-field">
+          <span>{t('aiContextMaxLines')}</span>
+          <input
+            type="number"
+            min={AI_CONFIG_LIMITS.contextMaxLines.min}
+            max={AI_CONFIG_LIMITS.contextMaxLines.max}
+            value={form.chat.contextMaxLines}
+            onChange={event => updateChat({ contextMaxLines: event.target.value })}
+          />
+        </label>
+      </section>
+      <section className="np-settings-section" hidden={activeTab !== 'selection'}>
+        <h3>{t('settingsSelectionSection')}</h3>
+        <p className="np-settings-hint">{t('settingsSelectionHint')}</p>
+        <div className="np-settings-checks">
+          <label className="np-checkbox-row">
+            <input
+              type="checkbox"
+              checked={form.selection.showQuote}
+              onChange={event => updateSelection({ showQuote: event.target.checked })}
+            />
+            <span>{t('selectionShowQuote')}</span>
+          </label>
+          <label className="np-checkbox-row">
+            <input
+              type="checkbox"
+              checked={form.selection.showAnchor}
+              onChange={event => updateSelection({ showAnchor: event.target.checked })}
+            />
+            <span>{t('selectionShowAnchor')}</span>
+          </label>
+        </div>
+        {form.selection.actions.length === 0 ? <p className="np-settings-hint">{t('selectionActionEmpty')}</p> : null}
+        {form.selection.actions.map((action, index) => (
+          <div key={action.id} className="np-selection-action-card">
+            <div className="np-selection-action-head">
+              <label className="np-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={action.enabled}
+                  onChange={event => updateAction(index, { enabled: event.target.checked })}
+                />
+                <span>{t('selectionActionEnabled')}</span>
+              </label>
+              <span className="np-settings-spacer" />
+              <button
+                type="button"
+                className="np-icon-btn"
+                title={t('selectionActionMoveUp')}
+                aria-label={t('selectionActionMoveUp')}
+                disabled={index === 0}
+                onClick={() => moveAction(index, -1)}
+              ><Icon name="chevronsUp" size={12} /></button>
+              <button
+                type="button"
+                className="np-icon-btn"
+                title={t('selectionActionMoveDown')}
+                aria-label={t('selectionActionMoveDown')}
+                disabled={index === form.selection.actions.length - 1}
+                onClick={() => moveAction(index, 1)}
+              ><Icon name="chevronsDown" size={12} /></button>
+              <button
+                type="button"
+                className="np-icon-btn"
+                title={t('selectionActionDelete')}
+                aria-label={t('selectionActionDelete')}
+                onClick={() => removeAction(index)}
+              ><Icon name="close" size={12} /></button>
+            </div>
+            <div className="np-settings-grid">
+              <label className="np-field">
+                <span>{t('selectionActionName')}</span>
+                <input
+                  value={action.label}
+                  onChange={event => updateAction(index, { label: event.target.value })}
+                />
+              </label>
+              <label className="np-field">
+                <span>{t('selectionActionMode')}</span>
+                <select
+                  value={action.mode}
+                  onChange={event => updateAction(index, { mode: event.target.value === 'append' ? 'append' : 'replace' })}
+                >
+                  <option value="replace">{t('selectionModeReplace')}</option>
+                  <option value="append">{t('selectionModeAppend')}</option>
+                </select>
+              </label>
+            </div>
+            <label className="np-field">
+              <span>{t('selectionActionPrompt')}</span>
+              <textarea
+                className="np-detail-textarea"
+                value={action.prompt}
+                placeholder={t('selectionActionPromptPlaceholder')}
+                onChange={event => updateAction(index, { prompt: event.target.value })}
+              />
+            </label>
+            {promptActions('selectionAction.prompt', action.prompt, text => updateAction(index, { prompt: text }), `selectionAction:${action.id}`)}
+          </div>
+        ))}
+        <div>
+          <button type="button" className="np-btn" disabled={completing !== null || saving} onClick={addAction}>
+            <Icon name="plus" size={12} />{t('selectionActionAdd')}
+          </button>
+        </div>
+      </section>
+      <section className="np-settings-section" hidden={activeTab !== 'companion'}>
+        <h3>{t('settingsCompanionSection')}</h3>
+        <p className="np-settings-hint">{t('settingsCompanionHint')}</p>
+        <label className="np-checkbox-row">
+          <input
+            type="checkbox"
+            checked={form.companion.enabled}
+            onChange={event => updateCompanion({ enabled: event.target.checked })}
+          />
+          <span>{t('companionEnabled')}</span>
+        </label>
+        <label className="np-field">
+          <span>{t('companionDepth')}</span>
+          <select
+            value={form.companion.mode}
+            onChange={event => updateCompanion({ mode: event.target.value === 'deep' ? 'deep' : 'brief' })}
+          >
+            <option value="brief">{t('companionModeBrief')}</option>
+            <option value="deep">{t('companionModeDeep')}</option>
+          </select>
+        </label>
+        <p className="np-settings-hint">{t('companionDepthHint')}</p>
+        <div className="np-settings-grid">
+          <label className="np-field">
+            <span>{t('companionMinChars')}</span>
+            <input
+              type="number"
+              min={AI_CONFIG_LIMITS.companionMinChars.min}
+              max={AI_CONFIG_LIMITS.companionMinChars.max}
+              value={form.companion.minChars}
+              onChange={event => updateCompanion({ minChars: event.target.value })}
+            />
+          </label>
+          <label className="np-field">
+            <span>{t('companionMinLines')}</span>
+            <input
+              type="number"
+              min={AI_CONFIG_LIMITS.companionMinLines.min}
+              max={AI_CONFIG_LIMITS.companionMinLines.max}
+              value={form.companion.minLines}
+              onChange={event => updateCompanion({ minLines: event.target.value })}
+            />
+          </label>
+        </div>
+        <label className="np-field">
+          <span>{t('companionDebounceMs')}</span>
+          <input
+            type="number"
+            min={AI_CONFIG_LIMITS.companionDebounceMs.min}
+            max={AI_CONFIG_LIMITS.companionDebounceMs.max}
+            value={form.companion.debounceMs}
+            onChange={event => updateCompanion({ debounceMs: event.target.value })}
+          />
+        </label>
+        {form.companion.actions.length === 0 ? <p className="np-settings-hint">{t('companionActionEmpty')}</p> : null}
+        {form.companion.actions.map((action, index) => (
+          <div key={action.id} className="np-companion-action-card">
+            <div className="np-selection-action-head">
+              <label className="np-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={action.enabled}
+                  onChange={event => updateCompanionAction(index, { enabled: event.target.checked })}
+                />
+                <span>{t('companionActionEnabled')}</span>
+              </label>
+              <span className="np-settings-spacer" />
+              <button type="button" className="np-icon-btn" title={t('selectionActionMoveUp')} aria-label={t('selectionActionMoveUp')} disabled={index === 0} onClick={() => moveCompanionAction(index, -1)}><Icon name="chevronsUp" size={12} /></button>
+              <button type="button" className="np-icon-btn" title={t('selectionActionMoveDown')} aria-label={t('selectionActionMoveDown')} disabled={index === form.companion.actions.length - 1} onClick={() => moveCompanionAction(index, 1)}><Icon name="chevronsDown" size={12} /></button>
+              <button type="button" className="np-icon-btn" title={t('selectionActionDelete')} aria-label={t('selectionActionDelete')} onClick={() => removeCompanionAction(index)}><Icon name="close" size={12} /></button>
+            </div>
+            <label className="np-field">
+              <span>{t('companionActionName')}</span>
+              <input value={action.label} onChange={event => updateCompanionAction(index, { label: event.target.value })} />
+            </label>
+            <label className="np-field">
+              <span>{t('companionActionPrompt')}</span>
+              <textarea
+                className="np-detail-textarea"
+                value={action.prompt}
+                placeholder={t('companionActionPromptPlaceholder')}
+                onChange={event => updateCompanionAction(index, { prompt: event.target.value })}
+              />
+            </label>
+            {promptActions('companionAction.prompt', action.prompt, text => updateCompanionAction(index, { prompt: text }), `companionAction:${action.id}`)}
+          </div>
+        ))}
+        <div>
+          <button type="button" className="np-btn" disabled={completing !== null || saving} onClick={addCompanionAction}>
+            <Icon name="plus" size={12} />{t('companionActionAdd')}
+          </button>
+        </div>
+      </section>
+      <section className="np-settings-section" hidden={activeTab !== 'anchor'}>
+        <h3>{t('settingsAnchorSection')}</h3>
+        <p className="np-settings-hint">{t('settingsAnchorHint')}</p>
+        <label className="np-field">
+          <span>{t('aiAnchorPrompt')}</span>
+          <textarea
+            className="np-detail-textarea np-settings-prompt"
+            value={form.anchor.systemPrompt}
+            onChange={event => updateAnchor({ systemPrompt: event.target.value })}
+          />
+        </label>
+        {promptActions('anchor.systemPrompt', form.anchor.systemPrompt, text => updateAnchor({ systemPrompt: text }))}
+        <label className="np-field">
+          <span>{t('aiAnchorUserPrompt')}</span>
+          <textarea
+            className="np-detail-textarea"
+            value={form.anchor.userPromptTemplate}
+            onChange={event => updateAnchor({ userPromptTemplate: event.target.value })}
+          />
+          <small className="np-settings-hint">{t('aiAnchorUserPromptHint')}</small>
+        </label>
+        {promptActions('anchor.userPromptTemplate', form.anchor.userPromptTemplate, text => updateAnchor({ userPromptTemplate: text }))}
+        <div className="np-settings-grid">
+          <label className="np-field">
+            <span>{t('aiAnchorMaxTokens')}</span>
+            <input
+              type="number"
+              min={AI_CONFIG_LIMITS.maxTokens.min}
+              max={AI_CONFIG_LIMITS.maxTokens.max}
+              value={form.anchor.maxTokens}
+              onChange={event => updateAnchor({ maxTokens: event.target.value })}
+            />
+          </label>
+          <label className="np-field">
+            <span>{t('aiAnchorPassageLimit')}</span>
+            <input
+              type="number"
+              min={AI_CONFIG_LIMITS.passageLimit.min}
+              max={AI_CONFIG_LIMITS.passageLimit.max}
+              value={form.anchor.passageLimit}
+              onChange={event => updateAnchor({ passageLimit: event.target.value })}
+            />
+          </label>
+        </div>
+        <div className="np-settings-grid">
+          <label className="np-field">
+            <span>{t('aiAnchorProvider')}</span>
+            <input
+              value={form.anchor.provider}
+              onChange={event => updateAnchor({ provider: event.target.value })}
+            />
+          </label>
+          <label className="np-field">
+            <span>{t('aiAnchorModel')}</span>
+            <input
+              value={form.anchor.model}
+              onChange={event => updateAnchor({ model: event.target.value })}
+            />
+          </label>
+        </div>
+        <small className="np-settings-hint">{t('aiAnchorModelHint')}</small>
+      </section>
+      {error ? <p className="np-settings-error" role="alert">{error}</p> : null}
+    </Dialog>
+  )
+}
+
+function formatCompanionTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+/** Live notes panel: background comments on completed paragraphs, never steals focus. */
+function CompanionPanel({ studio, t }: any) {
+  const state = useStudio(studio)
+  const project = state.project
+  const sceneId = state.activeSceneId
+  const config = (state.aiConfig ?? DEFAULT_AI_CONFIG).companion
+
+  useEffect(() => {
+    if (project?.path) void studio.actions.loadCompanionComments()
+  }, [project?.path])
+
+  if (!project) return <div className="np-panel-message">{t('noProject')}</div>
+  const comments = state.companionComments
+    .filter(comment => comment.sceneId === sceneId)
+    .slice()
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+  const enabledActions = config.actions.filter(action => action.enabled)
+  const threshold = t('companionPanelThreshold')
+    .replace('{chars}', String(config.minChars))
+    .replace('{lines}', String(config.minLines))
+    .replace('{ms}', String(config.debounceMs))
+  const live = config.enabled && enabledActions.length > 0
+
+  return (
+    <div className="np-companion">
+      <div className="np-companion-head">
+        <span className={`np-companion-status ${live ? 'is-live' : ''}`}>
+          {config.enabled ? t('companionPanelListening') : t('companionPanelPaused')}
+        </span>
+        <span className="np-companion-mode">{config.mode === 'deep' ? t('companionModeDeep') : t('companionModeBrief')}</span>
+        <span className="np-companion-threshold">{threshold}</span>
+        {state.companionBusy ? <span className="np-companion-busy">{t('companionPanelBusy')}</span> : null}
+      </div>
+      {!config.enabled ? <div className="np-companion-hint">{t('companionPanelDisabled')}</div> : null}
+      {config.enabled && enabledActions.length === 0
+        ? <div className="np-companion-hint">{t('companionPanelNoActions')}</div>
+        : null}
+      {comments.length === 0 ? (
+        <div className="np-companion-empty">{t('companionPanelEmpty')}</div>
+      ) : (
+        <div className="np-companion-list">
+          {comments.map(comment => (
+            <article key={comment.id} className="np-companion-card">
+              <div className="np-companion-card-head">
+                <span className="np-companion-action">{comment.actionLabel}</span>
+                <span className="np-companion-time">{formatCompanionTime(comment.createdAt)}</span>
+                <button
+                  type="button"
+                  className="np-icon-btn"
+                  title={t('companionPanelDelete')}
+                  aria-label={t('companionPanelDelete')}
+                  onClick={() => { void studio.actions.deleteCompanionComment(comment.id) }}
+                ><Icon name="close" size={12} /></button>
+              </div>
+              <blockquote className="np-companion-paragraph" title={comment.paragraph}>{comment.paragraph}</blockquote>
+              <p className="np-companion-text">{comment.text}</p>
+            </article>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** The main panel: project bar, dialogs, empty state, and recursive layout. */
 function NovelStudio(props: any) {
   const {
@@ -1650,11 +2784,14 @@ function NovelStudio(props: any) {
     t,
   } = props
   const state = useStudio(api)
+  const companionMode = state.aiConfig.companion.enabled
+    && listPanels(state.layout.root).some(panel => panel.kind === 'companion')
   const workspaces = useWorkspaces((snapshot: any) => snapshot.items)
   const listedKinds = useKinds((kinds: Array<{ key: string; label: string }>) => kinds)
   const [pathInput, setPathInput] = useState('')
   const [titleInput, setTitleInput] = useState('')
   const [dialog, setDialog] = useState<'open' | 'new' | null>(null)
+  const [settingsTab, setSettingsTab] = useState<'chat' | 'selection' | 'companion' | 'anchor' | null>(null)
   const [drag, setDrag] = useState<DragState | null>(null)
 
   useEffect(() => {
@@ -1849,6 +2986,33 @@ function NovelStudio(props: any) {
           {state.project
             ? <span className="np-stats">{state.project.totalWords} {t('words')} · {state.project.sceneCount} {t('scenes')}</span>
             : null}
+          {state.project ? (
+            <button
+              type="button"
+              className="np-btn np-settings-btn"
+              title={t('settingsCenter')}
+              onClick={() => setSettingsTab('chat')}
+            ><Icon name="settings" size={12} />{t('settings')}</button>
+          ) : null}
+          {state.project ? (
+            <span className="np-companion-controls">
+              <button
+                type="button"
+                className={`np-btn np-companion-toggle ${companionMode ? 'is-active' : ''}`}
+                title={t('layoutCompanion')}
+                aria-label={t('companionMode')}
+                aria-pressed={companionMode}
+                onClick={() => { void api.actions.setCompanionMode(!companionMode) }}
+              ><Icon name="sparkles" size={12} />{t('companionMode')}</button>
+              <button
+                type="button"
+                className="np-icon-btn np-companion-config-btn"
+                title={t('companionConfig')}
+                aria-label={t('companionConfig')}
+                onClick={() => setSettingsTab('companion')}
+              ><Icon name="settings" size={12} /></button>
+            </span>
+          ) : null}
           <select
             className="np-select"
             value=""
@@ -1923,6 +3087,9 @@ function NovelStudio(props: any) {
         </div>
       )}
       {dialogNode}
+      {settingsTab && state.project ? (
+        <AiSettingsDialog studio={api} t={t} initialTab={settingsTab} onClose={() => setSettingsTab(null)} />
+      ) : null}
       {drag && dragPanel ? (
         <div className="np-drag-ghost" style={{ left: drag.x + 14, top: drag.y + 14 }}>
           {panelTitle(dragPanel, t)}
@@ -1932,7 +3099,7 @@ function NovelStudio(props: any) {
   )
 }
 
-export const inject = ['slots', 'locale', 'sessions', 'connection', 'uiWorkspace']
+export const inject = ['slots', 'locale', 'sessions', 'connection']
 
 export function apply(ctx: any): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'novel-panel: dictionaries')
@@ -2027,7 +3194,16 @@ export function apply(ctx: any): void {
     key: PANEL_ID,
     locale: NS,
     children: { 'novel.panel': { kind: 'keyed', scope: 'session-maybe' } },
-    inject: () => ({ api: store, retainSession, pickDirectory: () => ctx.uiWorkspace.pickDirectory(), hooks: { kinds: kindsSource }, quoteToChat }),
+    inject: () => ({
+      api: store,
+      retainSession,
+      pickDirectory: async () => {
+        const uiWorkspace = ctx.get('uiWorkspace')
+        return uiWorkspace ? await uiWorkspace.pickDirectory() : null
+      },
+      hooks: { kinds: kindsSource },
+      quoteToChat,
+    }),
   }, NovelStudio))
 
   ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
@@ -2067,4 +3243,11 @@ export function apply(ctx: any): void {
     locale: NS,
     label: () => t('anchors'),
   }, AnchorsPanel))
+
+  ctx.slots.inject('novel.panel', () => ctx.slots.register({
+    name: 'novel.panel',
+    key: 'companion',
+    locale: NS,
+    label: () => t('companion'),
+  }, CompanionPanel))
 }

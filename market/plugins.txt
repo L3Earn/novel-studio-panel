@@ -1,0 +1,2 @@
+# npm package name used by @deepseek-ai/dsh-plugin-market-generator
+dsh-novel-panel

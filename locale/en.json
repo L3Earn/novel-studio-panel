@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Novel studio",
-    "description": "Opens a local long-form novel workbench in the DSH main area: outline, writing, and chat panels that split, drag, and combine freely. Project data lives in workspace files (novel.yml, outline.yml, manuscript/*.md). Provides novel_read and novel_update tools so the agent and the UI read and write the same files. Web client only."
+    "description": "Opens a local long-form novel workbench in the DSH main area: outline, writing, chat and live-notes panels that split, drag, and combine freely. Project data lives in workspace files (novel.yml, outline.yml, manuscript/*.md). Provides novel_read and novel_update tools, an AI config center, companion roles with brief/deep analysis, and token usage / cache-rate stats. Web client only. Compatible with DSH ^0.3.0-rc.2 (verified on 0.3.0-rc.2)."
   }
 }

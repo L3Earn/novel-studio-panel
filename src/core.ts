@@ -8,12 +8,25 @@ import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import path from 'node:path'
 import yaml from 'js-yaml'
+import { AI_CONFIG_FILE, normalizeAiConfig } from './ai-config.ts'
+import type { AiConfig } from './ai-config.ts'
+import type { CompanionComment } from './companion.ts'
+import {
+  USAGE_FILE,
+  addTokenUsage,
+  emptyProjectUsage,
+  emptyTokenUsageTotals,
+  normalizeProjectUsage,
+} from './usage.ts'
+import type { ProjectUsage, TokenUsageTotals, UsageFeature } from './usage.ts'
 
 export const NOVEL_FILE = 'novel.yml'
 export const OUTLINE_FILE = 'outline.yml'
 export const SCHEMA = 1
 export const ANCHORS_FILE = '.novel/anchors.json'
 export const MAX_ANCHORS = 500
+export const COMPANION_FILE = '.novel/companion.json'
+export const MAX_COMPANION_COMMENTS = 300
 
 export class NovelError extends Error {
   readonly code: string
@@ -793,6 +806,61 @@ export async function listChatSessions(dir: string): Promise<ChatSessionRecord[]
   return readChatSessions(resolveProject(dir))
 }
 
+/** Read the project's AI configuration, falling back to defaults when absent or invalid. */
+export async function readAiConfig(dir: string): Promise<AiConfig> {
+  const root = resolveProject(dir)
+  try {
+    const text = await fs.readFile(path.join(root, AI_CONFIG_FILE), 'utf8')
+    return normalizeAiConfig(JSON.parse(text))
+  } catch {
+    return normalizeAiConfig(undefined)
+  }
+}
+
+/** Merge a partial config over the current one and persist it atomically. */
+export async function writeAiConfig(dir: string, patch: unknown): Promise<AiConfig> {
+  const root = resolveProject(dir)
+  return withProjectLock(root, async () => {
+    const current = await readAiConfig(root)
+    const next = normalizeAiConfig(patch, current)
+    await writeFileAtomic(path.join(root, AI_CONFIG_FILE), JSON.stringify(next, null, 2) + '\n')
+    return next
+  })
+}
+
+/** Read the project's workbench AI token usage; missing or corrupt files read as zeros. */
+export async function readProjectUsage(dir: string): Promise<ProjectUsage> {
+  const root = resolveProject(dir)
+  try {
+    const text = await fs.readFile(path.join(root, USAGE_FILE), 'utf8')
+    return normalizeProjectUsage(JSON.parse(text))
+  } catch {
+    return emptyProjectUsage()
+  }
+}
+
+/** Add one workbench model call's usage to the project totals and persist atomically. */
+export async function recordProjectUsage(
+  dir: string,
+  feature: UsageFeature,
+  usage: Partial<TokenUsageTotals>,
+): Promise<ProjectUsage> {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir)
+    const current = await readProjectUsage(root)
+    const next: ProjectUsage = {
+      totals: addTokenUsage(current.totals, usage),
+      byFeature: {
+        ...current.byFeature,
+        [feature]: addTokenUsage(current.byFeature[feature] ?? emptyTokenUsageTotals(), usage),
+      },
+      updatedAt: new Date().toISOString(),
+    }
+    await writeFileAtomic(path.join(root, USAGE_FILE), JSON.stringify(next, null, 2) + '\n')
+    return next
+  })
+}
+
 export async function addChatSession(dir: string, sessionId: string): Promise<ChatSessionRecord[]> {
   if (typeof sessionId !== 'string' || sessionId.trim() === '') {
     throw new NovelError('novel/invalid-input', 'sessionId is required')
@@ -917,5 +985,82 @@ export async function deleteAnchor(dir: string, id: string): Promise<{ project: 
     anchors.splice(index, 1)
     await writeAnchors(root, anchors)
     return { project: await projectView(root) }
+  })
+}
+
+async function readCompanionComments(root: string): Promise<CompanionComment[]> {
+  try {
+    const text = await fs.readFile(path.join(root, COMPANION_FILE), 'utf8')
+    const parsed = JSON.parse(text)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .map((item): CompanionComment | null => {
+        if (typeof item !== 'object' || item === null) return null
+        const id = str(item.id)
+        if (!id) return null
+        return {
+          id,
+          sceneId: str(item.sceneId),
+          actionId: str(item.actionId),
+          actionLabel: str(item.actionLabel),
+          paragraph: str(item.paragraph),
+          text: str(item.text),
+          createdAt: str(item.createdAt) || new Date(0).toISOString(),
+        }
+      })
+      .filter((comment): comment is CompanionComment => comment !== null)
+  } catch {
+    return []
+  }
+}
+
+async function writeCompanionComments(root: string, comments: CompanionComment[]): Promise<void> {
+  await writeFileAtomic(path.join(root, COMPANION_FILE), JSON.stringify(comments, null, 2))
+}
+
+function nextCompanionCommentId(comments: CompanionComment[]): string {
+  let max = 0
+  for (const comment of comments) {
+    const match = /(\d+)$/.exec(comment.id)
+    if (match) max = Math.max(max, Number(match[1]))
+  }
+  let next = max + 1
+  const taken = new Set(comments.map(comment => comment.id))
+  while (taken.has(`c-${String(next).padStart(3, '0')}`)) next += 1
+  return `c-${String(next).padStart(3, '0')}`
+}
+
+export async function listCompanionComments(dir: string): Promise<CompanionComment[]> {
+  return withProjectLock(dir, async () => readCompanionComments(resolveProject(dir)))
+}
+
+export async function addCompanionComment(
+  dir: string,
+  input: Omit<CompanionComment, 'id' | 'createdAt'>,
+): Promise<{ comment: CompanionComment }> {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir)
+    const comments = await readCompanionComments(root)
+    const created: CompanionComment = {
+      ...input,
+      id: nextCompanionCommentId(comments),
+      createdAt: new Date().toISOString(),
+    }
+    comments.push(created)
+    if (comments.length > MAX_COMPANION_COMMENTS) comments.splice(0, comments.length - MAX_COMPANION_COMMENTS)
+    await writeCompanionComments(root, comments)
+    return { comment: created }
+  })
+}
+
+export async function deleteCompanionComment(dir: string, id: string): Promise<{ deleted: boolean }> {
+  return withProjectLock(dir, async () => {
+    const root = resolveProject(dir)
+    const comments = await readCompanionComments(root)
+    const index = comments.findIndex(comment => comment.id === id)
+    if (index === -1) throw new NovelError('novel/comment-not-found', `No companion comment with id "${id}"`)
+    comments.splice(index, 1)
+    await writeCompanionComments(root, comments)
+    return { deleted: true }
   })
 }

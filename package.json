@@ -1,16 +1,25 @@
 {
-  "name": "@local/dsh-novel-panel",
-  "version": "0.2.0",
-  "private": true,
+  "name": "dsh-novel-panel",
+  "version": "1.1.0",
   "type": "module",
   "description": "Novel panel: a local-first, AI-assisted long-form writing workbench for DeepSeek Harness.",
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "novel",
+    "writing",
+    "novel-studio",
+    "workbench"
+  ],
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
     "./preset": "./preset.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
   },
   "files": [
     "index.js",
@@ -19,7 +28,9 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
-    "icon.svg"
+    "icon.svg",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "engines": {
     "dsh": "^0.3.0-rc.2"
@@ -35,7 +46,10 @@
   },
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test tests/*.test.ts"
+    "test": "node --test tests/*.test.ts",
+    "verify:market": "node scripts/verify-market.mjs",
+    "check": "npm run build && npm test && npm run verify:market",
+    "prepack": "npm run build"
   },
   "devDependencies": {
     "esbuild": "^0.25.12",
