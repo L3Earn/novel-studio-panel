@@ -220,6 +220,9 @@ novel_writing_panel/
     DECISIONS.md          骨架/契约变更记录（L3 决策）
     OUTLINE-REFINE-CONTRACT.md   大纲细化阶段的 subagent 契约（历史记录）
     ANCHORS-CONTRACT.md          锚点阶段的 subagent 契约（历史记录）
+    index.html                   GitHub Pages 静态介绍页（https://l3earn.github.io/novel-studio-panel/）
+    assets/                      介绍页样式、脚本与图标（site.css / site.js / icon.svg）
+    .nojekyll                    跳过 GitHub Pages 的 Jekyll 处理
     screenshots/          README 使用的主要功能截图（工作台、实时伴写、AI 配置中心、选区菜单、锚点）
   examples/示例小说/       示例项目（雾港来信，2 个场景）
   tests/
@@ -358,6 +361,13 @@ node --test tests/*.test.ts → 47 pass, 0 fail
 - 写作面板 Token 用量统计实测（隔离 profile，复制测试项目会话与投影缓存，真实模型路由，2026-12-22）：打开项目后写作面板左上角显示 `Total 2.9k tokens Cache 92%`，悬停明细为 `Total tokens: 2,937 / Uncached input: 244 / Cache read: 2,688 / Output: 5 / Chat assistant: 2,937 / Writing assistant: 0`（来自已绑定对话会话的 DSH `tokenUsage` 投影）；打开 AI 配置点「AI 补全」触发一次真实模型调用后，统计变为 `Total 4.3k tokens Cache 85%`，明细 `Writing assistant: 1,381`，`.novel/ai-usage.json` 写入 `calls: 1, inputTokens: 246, outputTokens: 1135, byFeature.completion.calls: 1`；统计条位于写作面板最顶部且左对齐（`usageBox.y - editorBox.y = 0`、`x = 0`）；控制台无错误。
 - 当前 3080 主进程是在改动前启动的，宿主 RPC / preset 新代码需重启 DSH 后生效；客户端刷新即可看到「AI 配置」按钮。
 
+### 5.5 GitHub Pages 介绍页（2026-12-22）
+
+- 站点：`docs/index.html` + `docs/assets/{site.css,site.js,icon.svg}` + `docs/screenshots/`；GitHub Pages 源为 `main` 分支的 `/docs` 目录（`docs/.nojekyll` 跳过 Jekyll）。
+- 内容：Hero（DSH Plugin / v1.1.0 / DSH ^0.3.0-rc.2 / MIT 徽章与主工作台截图）、8 项功能网格、6 张截图灯箱、架构说明、三步安装与本地开发命令（复制按钮）、文档链接与页脚；支持响应式布局与 `prefers-color-scheme` 深色模式。
+- 本地验证（`python3 -m http.server 8099 --directory docs` + Playwright）：标题与 8 个功能卡片、6 个截图按钮、全部图片加载成功（naturalWidth > 0）、灯箱打开/关闭与说明文字、复制按钮显示「已复制」、桌面 1440px 与移动 390px 均无横向溢出、深色模式背景切换正常、无控制台错误。
+- 线上验证：GitHub Pages 从 `main /docs` 构建后，`https://l3earn.github.io/novel-studio-panel/` 返回 200；页面、样式、脚本、图标与 6 张截图均可访问。
+
 ---
 
 ## 6. 已知问题与限制
@@ -427,3 +437,4 @@ node --test tests/*.test.ts → 47 pass, 0 fail
 | 2026-12-22 | 实时伴写角色与模式 | 新增「吐槽」「捧哏」「古灵精怪的逗哏」三个角色动作（默认共 5 个，上限 10）；新增分析模式 `companion.mode`（默认精简模式：只针对当前段落简短互动；深度模式：结合大纲/摘要/锚点等整部作品上下文深入思考与复盘），面板显示模式徽标；配置升级为 `version: 2`，旧配置一次性补入角色动作，v2 自定义/空动作列表保持不变；Host 精简 600 tokens / 深度 1600 tokens 并注入作品上下文；43 项单测通过，隔离 profile 真实模型浏览器验证通过 |
 | 2026-12-22 | 写作面板 Token 用量统计 | 写作面板顶部左侧显示本项目累计 Token 用量与缓存率（对话助手会话 DSH tokenUsage 投影 + 写作助手直连调用）；新增 `src/usage.ts` 纯逻辑、`.novel/ai-usage.json` 持久化（按伴写/选中动作/补全/锚点分项）、Host 记录每次模型调用 usage（含失败调用）与 `usage/read` RPC；store 增加 `usage` 状态与 AI 调用后刷新；47 项单测通过，隔离 profile 真实模型浏览器验证通过 |
 | 2026-12-22 | 截图与文档 | README 增加主要功能截图（主工作台、实时伴写、AI 配置中心、选区浮动菜单、AI 故事锚点），截图存于 `docs/screenshots/`；GitHub 仓库增加 `dsh-plugin` topic |
+| 2026-12-22 | GitHub Pages 介绍页 | 新增 `docs/index.html`、`docs/assets/`（样式/脚本/图标）与 `.nojekyll`，构建静态介绍页；通过 `gh api` 启用 GitHub Pages（源 `main /docs`），发布到 `https://l3earn.github.io/novel-studio-panel/`；README 增加在线介绍页链接，`package.json` 补 `homepage` / `repository` |

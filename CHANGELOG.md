@@ -32,6 +32,7 @@
 - The writing panel now shows the project's cumulative token usage and cache hit rate at its top-left ("Total N tokens · Cache P%"), with a tooltip breaking down uncached input, cache read/write, output, chat assistant and writing assistant. The total combines the project's registered chat sessions (DSH `tokenUsage` projections) with the workbench's own model calls (live notes, AI prompt completion, selection actions, anchor parsing).
 - Workbench model call usage is recorded by the Host from each provider `usage` chunk and persisted per feature in `.novel/ai-usage.json` (`companion` / `selection` / `completion` / `anchor`); new `usage/read` RPC; missing or corrupt usage files read as zeros. New `src/usage.ts` pure helpers with unit tests (`tests/usage.test.ts`).
 - README now includes screenshots of the main features (workbench, live companion, AI config center, selection menu and anchors) under `docs/screenshots/`.
+- Added a static GitHub Pages landing page at <https://l3earn.github.io/novel-studio-panel/> (`docs/index.html`, `docs/assets/site.css`, `docs/assets/site.js`, `.nojekyll`) with feature grid, screenshot lightbox, install instructions and documentation links.
 
 ### Unchanged
 

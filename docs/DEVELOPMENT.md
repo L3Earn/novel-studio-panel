@@ -203,6 +203,15 @@ npm pack --dry-run          # 查看发布包内容
 - **文档同步**：提交功能改动时同时更新 7 节的文档清单；历史阶段的契约文档（`ANCHORS-CONTRACT.md`、`OUTLINE-REFINE-CONTRACT.md`、`BLUEPRINT.md`）保留作历史记录，当前契约以 `DEVELOPMENT.md` / `DECISIONS.md` 为准。
 - **凭据**：不要把 DSH 登录 token、API key、`.credentials.yaml` 或会话日志写进仓库或文档。
 
+### 6.4 GitHub Pages 介绍页
+
+- **源码与地址**：介绍页是纯静态站点，源文件在 `docs/index.html`、`docs/assets/site.css`、`docs/assets/site.js`、`docs/assets/icon.svg`，复用 `docs/screenshots/` 的截图；`docs/.nojekyll` 跳过 Jekyll。发布地址为 <https://l3earn.github.io/novel-studio-panel/>，GitHub Pages 源为 `main` 分支的 `/docs` 目录。
+- **本地预览**：`python3 -m http.server 8099 --directory docs`，浏览器打开 `http://127.0.0.1:8099/`。改动 `docs/index.html` 或 `docs/assets/` 后先本地检查再提交。
+- **启用 / 更新 Pages**：首次用 `gh api -X POST repos/L3Earn/novel-studio-panel/pages --input - <<'JSON'` 提交 `{"source":{"branch":"main","path":"/docs"}}`；之后推送 `main` 即自动重新构建。查询状态：`gh api repos/L3Earn/novel-studio-panel/pages`。
+- **验证**：页面需通过无头浏览器检查：标题与功能卡片/截图按钮数量、全部图片加载、灯箱开关、复制按钮、桌面与 390px 移动端无横向溢出、深色模式、无控制台错误；线上再用 `curl` 确认页面、样式、脚本与截图返回 200。
+- **截图更新**：替换 `docs/screenshots/` 中的图片时保持文件名与 `docs/index.html` / `README.md` 的引用一致；截图不应包含登录 token、真实用户会话或私密项目内容。
+- **发布记录**：版本发布时在 `CHANGELOG.md` 的对应版本条目记录介绍页变化；站点内容（功能、版本徽章、安装命令）随 `README.md` / `package.json` 同步更新。
+
 ## 7. 文档持续更新契约
 
 每次改动完成后，按改动范围更新文档：

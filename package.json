@@ -4,6 +4,11 @@
   "type": "module",
   "description": "Novel panel: a local-first, AI-assisted long-form writing workbench for DeepSeek Harness.",
   "license": "MIT",
+  "homepage": "https://l3earn.github.io/novel-studio-panel/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/L3Earn/novel-studio-panel.git"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",

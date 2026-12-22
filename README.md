@@ -5,6 +5,8 @@
 
 **兼容 DSH 版本**：`engines.dsh = ^0.3.0-rc.2`（当前已在 DSH **0.3.0-rc.2** 上验证；接受 0.3.0-rc.2 及后续 0.3.x，拒绝 0.4.0 直到重新验证）。仅支持 Web 客户端。
 
+**在线介绍页**：<https://l3earn.github.io/novel-studio-panel/>（GitHub Pages，源码在 `docs/index.html` 与 `docs/assets/`）。
+
 **开发前必读**：每次 Vibe Coding / 修改代码前先读 [AGENTS.md](AGENTS.md) 与 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)；骨架与契约变更记录在 [docs/DECISIONS.md](docs/DECISIONS.md)。
 
 - 开发进度与现状：[docs/PROGRESS.md](docs/PROGRESS.md)
